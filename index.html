@@ -247,7 +247,8 @@
   #grid{position:relative;min-height:0;background:var(--bg);overflow:hidden}
   .cell{position:absolute;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden;
     border:1px solid var(--line);border-color:color-mix(in srgb,var(--pc,#3e372d) 32%,#0d0c0a)}
-  .cell canvas.slice{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;image-rendering:auto;cursor:crosshair;touch-action:none}
+  .cell canvas.slice{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:fill;image-rendering:auto;cursor:crosshair;touch-action:none}
+  .crosshair-overlay{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:hidden}
   #v3d{touch-action:none}
 
   /* view tag: plane-colored, chip square rotates by the acquisition tilt */
@@ -411,6 +412,7 @@
   #drop .priv i{color:var(--green);font-style:normal;margin-right:5px}
   #drop .disclaimer{margin-top:8px;font-size:10px;color:var(--faint);letter-spacing:.02em}
   #status{font-size:11px;color:var(--orange);min-height:16px;max-width:76ch;text-align:center;white-space:pre-wrap}
+  #cancelLoad{border-color:rgba(225,118,97,.55);color:#f0a08f}
 
   /* ── status bar ── */
   footer#wl{display:none;align-items:center;gap:14px;padding:5px 12px;background:var(--panel);border-top:1px solid var(--line);font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden}
@@ -476,6 +478,10 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="8" rx="5.6" ry="4.2"/><path d="M8 2.2v1.6M8 12.2v1.6M1.8 8h1.6M12.6 8h1.6"/></svg></button>
     <button id="clearAnnotations" aria-label="Clear saved annotations" title="Clear saved measurements and ROIs for this series">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 4.5h9.6M6.2 2.5h3.6M5 4.5l.7 9h4.6l.7-9M6.8 7v4M9.2 7v4"/></svg></button>
+    <button id="exportAnnotations" aria-label="Export annotations" title="Export measurements and ROIs to a JSON file">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8.5M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg></button>
+    <button id="importAnnotations" aria-label="Import annotations" title="Import measurements and ROIs from a JSON file">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.5V2M4.5 5.5 8 2l3.5 3.5M2.5 13.5h11"/></svg></button>
     <button id="cineBtn" aria-label="Play cine loop" aria-pressed="false" title="Play the hovered stack as a cine loop (Space)">
       <svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 7 5-7 5z"/></svg></button>
     <button id="spineBtn" aria-label="Trace spinal canal" aria-pressed="false" title="Trace the spinal canal: click it at the top, then at the bottom (sagittal T2 works best) — builds a straightened-spine CPR view. Click again to clear.">
@@ -720,6 +726,7 @@
     <div class="row">
       <button class="primary" id="pickFiles">Choose files</button>
       <button id="pickDir">Choose folder</button>
+      <button id="cancelLoad" hidden>Cancel loading</button>
       <button id="backView" hidden title="Return to the loaded study (Esc)">← Back</button>
     </div>
     <p class="priv"><i>●</i> runs entirely in this tab — no upload, no network</p>
@@ -728,6 +735,7 @@
   <div id="status"></div>
   <input type="file" id="fFiles" multiple hidden>
   <input type="file" id="fDir" webkitdirectory hidden>
+  <input type="file" id="fAnnotations" accept=".json" hidden>
 </div>
 
 <script>
@@ -756,22 +764,44 @@ function annotationKey(entry = S.seriesList[S.curIdx]){
   const series = d?.string("x0020000e") || (first?.name ? `series-${first.name}` : "series-unknown");
   return `${study}/${series}`;
 }
+function resetAnnotationDB(){
+  ANNOTATIONS.db = null;
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.deleteDatabase("meridian-annotations");
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
 function openAnnotationDB(){
   if (ANNOTATIONS.db) return Promise.resolve(ANNOTATIONS.db);
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("meridian-annotations", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("series", { keyPath:"key" });
     req.onsuccess = () => { ANNOTATIONS.db = req.result; resolve(req.result); };
-    req.onerror = () => reject(req.error);
+    req.onerror = async (err) => {
+      console.warn("IndexedDB open failed, resetting annotation DB", err);
+      try {
+        await resetAnnotationDB();
+        const retry = indexedDB.open("meridian-annotations", 1);
+        retry.onupgradeneeded = () => retry.result.createObjectStore("series", { keyPath:"key" });
+        retry.onsuccess = () => { ANNOTATIONS.db = retry.result; resolve(retry.result); };
+        retry.onerror = () => reject(retry.error);
+      } catch(e) { reject(e); }
+    };
   });
 }
 async function annotationRecord(key){
-  const db = await openAnnotationDB();
-  return new Promise((resolve, reject) => {
-    const req = db.transaction("series", "readonly").objectStore("series").get(key);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openAnnotationDB();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("series", "readonly").objectStore("series").get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn("Could not read annotation record", err);
+    return null;
+  }
 }
 function annotationSnapshot(){
   const out = {};
@@ -785,6 +815,8 @@ function annotationSnapshot(){
 function syncAnnotationButton(){
   const has = Object.values(annotationSnapshot()).some(a => a.ruler || a.roi);
   $("clearAnnotations").disabled = !S.vol || !has;
+  if ($("exportAnnotations")) $("exportAnnotations").disabled = !S.vol || !has;
+  if ($("importAnnotations")) $("importAnnotations").disabled = !S.vol;
 }
 async function writeAnnotations(key = ANNOTATIONS.key, annotations = annotationSnapshot()){
   if (!key) return;
@@ -822,6 +854,47 @@ async function clearAnnotations(){
   for (const k of MPR_PLANES){ views[k].ruler = null; views[k].roi = null; }
   await writeAnnotations();
   syncAnnotationButton(); drawAll();
+}
+function exportAnnotations(){
+  const snapshot = annotationSnapshot();
+  if (!Object.keys(snapshot).length) { status("No annotations to export."); return; }
+  const payload = {
+    application: "Meridian",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    seriesKey: ANNOTATIONS.key,
+    annotations: snapshot
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const filename = `meridian-annotations-${(ANNOTATIONS.key || "series").replace(/[\/\\?%*:|"<>]/g, "_")}.json`;
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  status(`Exported annotations to ${filename}`);
+}
+async function importAnnotationsFile(file){
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (data?.application !== "Meridian" || !data?.annotations || typeof data.annotations !== "object") {
+      throw new Error("Invalid annotation file format.");
+    }
+    let restoredCount = 0;
+    for (const k of MPR_PLANES){
+      const imported = data.annotations[k];
+      if (validAnnotation(imported?.ruler)) { views[k].ruler = {...imported.ruler}; restoredCount++; }
+      if (validAnnotation(imported?.roi) && Number.isFinite(imported.roi.at)) { views[k].roi = {...imported.roi}; restoredCount++; }
+    }
+    if (restoredCount === 0) throw new Error("No valid ruler or ROI annotations found in file.");
+    await writeAnnotations();
+    syncAnnotationButton(); drawAll();
+    status(`Imported ${restoredCount} annotation(s) from ${file.name}`);
+  } catch (err) {
+    console.error(err);
+    status(`Import annotations failed: ${err.message || err}`);
+  }
 }
 
 const $ = id => document.getElementById(id);
@@ -1185,8 +1258,55 @@ $("fDir").onchange   = e => { showDrop(); loadFiles([...e.target.files]); e.targ
 const showDrop = () => { $("backView").hidden = !S.vol; $("drop").classList.remove("hide"); };
 const hideDrop = () => { $("drop").classList.add("hide"); status(""); };
 $("reload").onclick = () => { status(""); showDrop(); };
-$("backView").onclick = hideDrop;
-$("drop").addEventListener("click", e => { if (e.target.id === "drop" && S.vol) hideDrop(); });
+$("backView").onclick = () => activeLoadJob ? cancelActiveLoad(true) : hideDrop();
+$("drop").addEventListener("click", e => {
+  if (e.target.id !== "drop" || !S.vol) return;
+  if (activeLoadJob) cancelActiveLoad(true);
+  else hideDrop();
+});
+
+class LoadCancelledError extends Error {
+  constructor(message="Loading cancelled.") { super(message); this.name = "AbortError"; }
+}
+let loadJobId = 0, activeLoadJob = null;
+const progressBar = r => "█".repeat(Math.round(r*24)).padEnd(24, "░");
+function beginLoad(kind){
+  if (activeLoadJob) activeLoadJob.controller.abort();
+  const job = { id:++loadJobId, kind, controller:new AbortController(), cancellable:true };
+  activeLoadJob = job;
+  showDrop();
+  $("drop").setAttribute("aria-busy", "true");
+  $("cancelLoad").hidden = false;
+  $("backView").hidden = !S.vol;
+  return job;
+}
+function assertLoadActive(job){
+  if (!job || job.controller.signal.aborted || activeLoadJob !== job) throw new LoadCancelledError();
+}
+function loadStatus(job, message){
+  if (activeLoadJob === job && !job.controller.signal.aborted) status(message);
+}
+function loadingCommit(job){
+  assertLoadActive(job);
+  job.cancellable = false;
+  $("cancelLoad").hidden = true;
+}
+function finishLoad(job){
+  if (activeLoadJob !== job) return;
+  activeLoadJob = null;
+  $("drop").removeAttribute("aria-busy");
+  $("cancelLoad").hidden = true;
+}
+function cancelActiveLoad(returnToStudy=false){
+  const job = activeLoadJob;
+  if (!job || !job.cancellable) return;
+  job.cancellable = false;
+  job.controller.abort();
+  $("cancelLoad").hidden = true;
+  if (returnToStudy && S.vol) hideDrop();
+  else status("Loading cancelled. Choose a smaller study or another series.");
+}
+$("cancelLoad").onclick = () => cancelActiveLoad(!!S.vol);
 
 const box = $("dropbox");
 addEventListener("dragover", e => { e.preventDefault(); box.classList.add("over"); });
@@ -1210,21 +1330,29 @@ addEventListener("drop", async e => {
 });
 
 async function loadFiles(files){
+  if (!files.length) return;
+  const job = beginLoad("study");
   try{
-    if (!files.length) return;
     if (typeof dicomParser === "undefined")
       throw new Error("DICOM parser library not found — lib/dicomParser.min.js must sit next to this page.");
-    status(`Reading ${files.length} file(s)…`);
+    loadStatus(job, `Reading ${files.length} file(s)…`);
     const slices = [];
     let unreadable = 0, noPixel = 0, done = 0;
-    const bar = r => "█".repeat(Math.round(r*24)).padEnd(24, "░");
     for (const f of files){
+      assertLoadActive(job);
       if (++done % 6 === 0 || done === files.length)
-        status(`READING ${bar(done/files.length)} ${done}/${files.length}`);
+        loadStatus(job, `READING ${progressBar(done/files.length)} ${done}/${files.length}`);
       if (/\.(txt|json|html|xml|jpg|jpeg|png|pdf|zip|js|css)$/i.test(f.name)) continue;
       let ds;
-      try { ds = dicomParser.parseDicom(new Uint8Array(await f.arrayBuffer())); }
-      catch { unreadable++; continue; } // not DICOM (reports, hidden files…)
+      try {
+        const bytes = await f.arrayBuffer();
+        assertLoadActive(job);
+        ds = dicomParser.parseDicom(new Uint8Array(bytes));
+      }
+      catch(err) {
+        if (err.name === "AbortError") throw err;
+        unreadable++; continue; // not DICOM (reports, hidden files…)
+      }
       if (!ds.elements.x7fe00010) { noPixel++; continue; } // DICOMDIR, SR…
       // multiframe: expand into per-frame slices sharing one dataset
       const nf = parseInt(ds.string("x00280008")) || 1;
@@ -1243,13 +1371,18 @@ async function loadFiles(files){
       const key = `${uid}|${rows}x${cols}`;
       (groups.get(key) || groups.set(key, []).get(key)).push(s);
     }
+    const preflight = studyMemoryPreflight(groups, files.reduce((n, f) => n + (f.size || 0), 0));
+    if (!preflight.safe) {
+      throw new Error(`This selection is estimated to need ${fmtBytes(preflight.totalBytes)} of browser memory (${fmtBytes(preflight.decodedBytes)} decoded voxels + ${fmtBytes(preflight.proxyBytes)} rendering proxies + ${fmtBytes(preflight.inputBytes)} source files). The safe import limit on this device is ${fmtBytes(preflight.limitBytes)}. Select fewer series or a smaller study; the current study remains open.`);
+    }
+    assertLoadActive(job);
     const sliceTiltOf = s => {
       const v = (sliceStr(s, "x00200037") || "1\\0\\0\\0\\1\\0").split("\\").map(Number);
       const r = v.slice(0,3), c = v.slice(3,6);
       const n = [ r[1]*c[2]-r[2]*c[1], r[2]*c[0]-r[0]*c[2], r[0]*c[1]-r[1]*c[0] ];
       return { tilt: Math.max(devDeg(r), devDeg(c), devDeg(n)), key: v.map(x => x.toFixed(2)).join(",") };
     };
-    S.seriesList = [...groups.values()].map(sl => {
+    const seriesList = [...groups.values()].map(sl => {
       const d = sl[0].ds;
       const ang = sl.map(sliceTiltOf);
       const tilts = ang.map(a => a.tilt);
@@ -1264,20 +1397,7 @@ async function loadFiles(files){
         slabs: new Set(ang.map(a => a.key)).size
       };
     }).sort((a, b) => a.num - b.num);
-    S.seriesList.forEach(s => s.tag = "S" + s.num);
-
-    const sel = $("seriesSel");
-    sel.innerHTML = "";
-    S.seriesList.forEach((s, i) => {
-      const o = document.createElement("option");
-      o.value = i;
-      o.textContent = `${s.tag} · ${s.desc} · ${s.slices.length} slice${s.slices.length > 1 ? "s" : ""}`
-        + (s.tiltMax >= 1
-            ? (s.slabs > 1 ? ` · ∠${fmtDeg(s.tiltMin)}–${fmtDeg(s.tiltMax)} (${s.slabs} angles)` : ` · ∠${fmtDeg(s.tiltMax)}`)
-            : "");
-      sel.appendChild(o);
-    });
-    sel.hidden = S.seriesList.length < 2;
+    seriesList.forEach(s => s.tag = "S" + s.num);
 
     // Default MPR volume: the series that REFORMATS best. Most slices alone is a
     // trap — it favours thick multi-angle stacks (e.g. a 37-slice disc-angled
@@ -1286,43 +1406,130 @@ async function loadFiles(files){
     // reformat at all; fall back to most-slices overall if none qualify.
     const reformatScore = s => s.slices.length < 2 ? -1 : (s.slabs > 1 ? 0 : 1e6) + s.slices.length;
     let def = 0;
-    S.seriesList.forEach((s, i) => { if (reformatScore(s) > reformatScore(S.seriesList[def])) def = i; });
-    sel.value = def;
-    await loadSeries(def);
+    seriesList.forEach((s, i) => { if (reformatScore(s) > reformatScore(seriesList[def])) def = i; });
+    await activateSeries(def, seriesList, job, true);
   } catch(err){
-    console.error(err);
-    status(err.message || String(err));
+    if (err.name !== "AbortError") {
+      console.error(err);
+      if (activeLoadJob === job) status(err.message || String(err));
+    } else if (activeLoadJob === job && !$("drop").classList.contains("hide")) {
+      status("Loading cancelled. Choose a smaller study or another series.");
+    }
+  } finally {
+    finishLoad(job);
   }
 }
 
+/* Import preflight deliberately happens after lightweight DICOM parsing but before
+   decodeFrame allocates any pixel volume. Parsed datasets retain their source
+   byte arrays, and the acquired-series workspace can decode/cache every selected
+   series, so checking only the series first opened is not enough. The estimate
+   includes those input bytes, the Int16/RGBA decoded representation, and both
+   the CPU staging and GPU copy of a bounded 16-bit rendering proxy. */
+function fmtBytes(bytes){
+  const units = ["B", "KB", "MB", "GB"];
+  let n = Math.max(0, bytes), i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+}
+function studyMemoryPreflight(groups, inputBytes=0, deviceMemory=navigator.deviceMemory || 4){
+  const proxyBudget = (deviceMemory <= 4 ? 64 : 128) * 1048576;
+  let decodedBytes = 0, proxyBytes = 0;
+  const series = [];
+  for (const slices of groups.values()){
+    const d = slices[0].ds;
+    const nx = d.uint16("x00280011") || 0, ny = d.uint16("x00280010") || 0, nz = slices.length;
+    const color = (d.uint16("x00280002") || 1) >= 3;
+    // Meridian always keeps a signed 16-bit luminance volume; color also keeps RGBA.
+    const voxelBytes = color ? 6 : 2, voxels = nx * ny * nz;
+    const decoded = voxels * voxelBytes;
+    // Assume a conservative 2048 3D texture edge until WebGL exposes the actual
+    // device cap. This is an estimate, never a guarantee of GPU availability.
+    const ds = volumeProxyFactor(nx, ny, nz, 2048, proxyBudget);
+    const proxy = Math.ceil(nx / ds) * Math.ceil(ny / ds) * Math.ceil(nz / ds) * 4;
+    decodedBytes += decoded; proxyBytes += proxy;
+    series.push({ nx, ny, nz, color, decodedBytes:decoded, proxyBytes:proxy });
+  }
+  // Leave headroom for DICOM parser structures, canvas backing stores, and the
+  // browser itself. Smaller-memory devices get a lower explicit study limit.
+  const limitBytes = (deviceMemory <= 4 ? 768 : 1536) * 1048576;
+  const totalBytes = inputBytes + decodedBytes + proxyBytes;
+  return { safe: totalBytes <= limitBytes, totalBytes, limitBytes, inputBytes, decodedBytes, proxyBytes, series };
+}
+
+function populateSeriesSelect(seriesList, selected){
+  const sel = $("seriesSel");
+  sel.innerHTML = "";
+  seriesList.forEach((s, i) => {
+    const o = document.createElement("option");
+    o.value = i;
+    o.textContent = `${s.tag} · ${s.desc} · ${s.slices.length} slice${s.slices.length > 1 ? "s" : ""}`
+      + (s.tiltMax >= 1
+          ? (s.slabs > 1 ? ` · ∠${fmtDeg(s.tiltMin)}–${fmtDeg(s.tiltMax)} (${s.slabs} angles)` : ` · ∠${fmtDeg(s.tiltMax)}`)
+          : "");
+    sel.appendChild(o);
+  });
+  sel.value = selected;
+  sel.hidden = seriesList.length < 2;
+}
+
+async function activateSeries(idx, seriesList, job, replaceStudy=false){
+  stopCine();
+  const entry = seriesList[idx];
+  if (!entry) throw new Error("The selected series is no longer available.");
+  if (!SUPPORTED_TS.has(entry.ts))
+    throw new Error(`${entry.tag} uses transfer syntax ${TS_NAME[entry.ts] || entry.ts}, which is not supported.\nSupported: uncompressed, RLE, JPEG Lossless, JPEG-LS, JPEG 2000, 8-bit JPEG baseline.`);
+  loadStatus(job, `DECODING ${entry.tag} ${progressBar(0)} 0/${entry.slices.length}`);
+  const V = entry.V || await decodeVolume(entry.slices.slice(), entry.ts, {
+    signal:job.controller.signal,
+    onProgress:(done, total) => loadStatus(job, `DECODING ${entry.tag} ${progressBar(done/total)} ${done}/${total}`)
+  });
+  assertLoadActive(job);
+
+  // Decode into a staged volume first. Cancellation and codec errors therefore
+  // leave the current study and its series selector untouched.
+  loadingCommit(job);
+  if (replaceStudy) {
+    S.seriesList = seriesList;
+    populateSeriesSelect(seriesList, idx);
+  } else {
+    $("seriesSel").value = idx;
+  }
+  entry.V = V;
+  buildVolume(V, entry.slices);
+  S.curIdx = idx;
+  press($("invert"), S.invert);
+  initViews();
+  await restoreAnnotations(entry);
+  drawAll();
+  if (S.volC && S.roi) setROI(false);
+  $("drop").classList.add("hide");
+  $("wl").classList.add("show");
+  if (STUDY.active){ destroyStudyCells(); buildStudyCells(); }
+  if ($("infoPanel").classList.contains("show")) renderInfo();
+  if (!Object.values(annotationSnapshot()).some(a => a.ruler || a.roi)) status("");
+  // Honor the chosen layout on the first study loaded (default: Acquired series)
+  if (!S.layoutInit){ S.layoutInit = true; const m = $("layoutSel").value; if (m !== "mpr") setLayout(m); }
+  renderHome(); renderSeriesWorkspace();
+  navigate("viewer");
+}
+
 async function loadSeries(idx){
+  const job = beginLoad("series");
   try{
-    stopCine();
-    const entry = S.seriesList[idx];
-    if (!SUPPORTED_TS.has(entry.ts))
-      throw new Error(`${entry.tag} uses transfer syntax ${TS_NAME[entry.ts] || entry.ts}, which is not supported.\nSupported: uncompressed, RLE, JPEG Lossless, JPEG-LS, JPEG 2000, 8-bit JPEG baseline.`);
-    await buildVolume(entry.slices.slice(), entry.ts);
-    press($("invert"), S.invert);
-    initViews();
-    await restoreAnnotations(entry);
-    drawAll();
-    if (S.volC && S.roi) setROI(false);
-    S.curIdx = idx;
-    $("drop").classList.add("hide");
-    $("wl").classList.add("show");
-    if (STUDY.active){ destroyStudyCells(); buildStudyCells(); }
-    if ($("infoPanel").classList.contains("show")) renderInfo();
-    if (!Object.values(annotationSnapshot()).some(a => a.ruler || a.roi)) status("");
-    // Honor the chosen layout on the first study loaded (default: Acquired series)
-    if (!S.layoutInit){ S.layoutInit = true; const m = $("layoutSel").value; if (m !== "mpr") setLayout(m); }
-    renderHome(); renderSeriesWorkspace();
-    navigate("viewer");
+    await activateSeries(idx, S.seriesList, job);
   } catch(err){
-    console.error(err);
-    status(err.message || String(err));
+    if (err.name !== "AbortError") {
+      console.error(err);
+      if (activeLoadJob === job) status(err.message || String(err));
+    } else if (activeLoadJob === job && !$("drop").classList.contains("hide")) {
+      status("Series loading cancelled. The current series remains open.");
+    }
     // keep the working volume: revert the dropdown, leave a way back (Esc / ← Back)
     if (S.vol && S.curIdx != null) $("seriesSel").value = S.curIdx;
-    showDrop();
+    if (activeLoadJob === job && err.name !== "AbortError") showDrop();
+  } finally {
+    finishLoad(job);
   }
 }
 $("seriesSel").onchange = e => loadSeries(+e.target.value);
@@ -1384,6 +1591,40 @@ function buildSlabBar(slabSegs, nz){
 /* Patient-space (LPS mm) ↔ voxel mapping, for linking series with different geometry */
 const v3sub = (a,b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
 const v3dot = (a,b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const v3cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+/* Exact intersection of `other` with an image plane. Plane origins are the
+   centres of source pixel (0,0); returned endpoints use image-edge coordinates
+   (pixel centres are n+.5), clipped to the visible [0,w]×[0,h] rectangle. */
+function planeIntersectionOnImage(current, other, width, height, parallelEps = 0.017){
+  const direction = v3cross(current.normal, other.normal);
+  if (Math.hypot(...direction) < parallelEps) return null;
+  const rs = current.rowSpacing, cs = current.columnSpacing;
+  const A = rs*v3dot(other.normal, current.row);
+  const B = cs*v3dot(other.normal, current.column);
+  const topLeft = [
+    current.origin[0]-.5*rs*current.row[0]-.5*cs*current.column[0],
+    current.origin[1]-.5*rs*current.row[1]-.5*cs*current.column[1],
+    current.origin[2]-.5*rs*current.row[2]-.5*cs*current.column[2]
+  ];
+  const D = v3dot(other.normal, v3sub(topLeft, other.origin));
+  const scale = Math.max(Math.abs(A), Math.abs(B), 1);
+  const eps = 1e-9*scale, edgeEps = 1e-7;
+  const points = [];
+  const add = (x,y) => {
+    if (x < -edgeEps || x > width+edgeEps || y < -edgeEps || y > height+edgeEps) return;
+    x = Math.min(width, Math.max(0, x)); y = Math.min(height, Math.max(0, y));
+    if (!points.some(p => Math.hypot(p[0]-x,p[1]-y) < 1e-6)) points.push([x,y]);
+  };
+  if (Math.abs(B) > eps){ add(0, -D/B); add(width, -(A*width+D)/B); }
+  if (Math.abs(A) > eps){ add(-D/A, 0); add(-(B*height+D)/A, height); }
+  if (points.length < 2) return null;
+  let pair = [points[0],points[1]], far = -1;
+  for (let i=0;i<points.length;i++) for (let j=i+1;j<points.length;j++){
+    const d = Math.hypot(points[j][0]-points[i][0], points[j][1]-points[i][1]);
+    if (d > far){ far = d; pair = [points[i],points[j]]; }
+  }
+  return far > 1e-6 ? { from:pair[0], to:pair[1] } : null;
+}
 function voxToPat(V, i, j, k){
   if (V.sliceOrigin){ // multi-slab: use slice k's actual origin & in-plane axes
     const kk = Math.max(0, Math.min(V.nz-1, Math.round(k)));
@@ -1413,7 +1654,12 @@ function patToVox(V, P){
    Handles classic + enhanced multiframe slices (sliceStr), all SUPPORTED_TS
    codecs (decodeFrame), and color: samples==3 additionally fills an RGBA
    volume volC while vol keeps the luminance for windowing/3D/probing. */
-async function decodeVolume(series, ts){
+async function decodeVolume(series, ts, options={}){
+  const signal = options.signal;
+  const assertDecodeActive = () => {
+    if (signal?.aborted || options.cancelled?.()) throw new LoadCancelledError();
+  };
+  assertDecodeActive();
   const s0 = series[0], d0 = s0.ds;
   const rows = d0.uint16("x00280010"), cols = d0.uint16("x00280011");
   const bitsAlloc = d0.uint16("x00280100") || 16;
@@ -1492,10 +1738,12 @@ async function decodeVolume(series, ts){
   const fmeta = { rows, cols, bitsAlloc, signed, samples, planar, photo };
 
   for (let k = 0; k < nz; k++){
+    assertDecodeActive();
     const ds = series[k].ds;
     if (ds.uint16("x00280010") !== ny || ds.uint16("x00280011") !== nx)
       throw new Error("Slice dimensions vary within the series.");
     const f = await decodeFrame(series[k], ts, fmeta);
+    assertDecodeActive();
     const n = nx*ny, base = k*n;
     if (f.rgb){
       const src = f.rgb;
@@ -1508,6 +1756,13 @@ async function decodeVolume(series, ts){
     } else {
       const src = f.gray;
       for (let i=0;i<n;i++){ const v = src[i]; vol[base+i] = v; if (v<minV)minV=v; if (v>maxV)maxV=v; }
+    }
+    if (options.onProgress) options.onProgress(k + 1, nz);
+    // Some codecs resolve synchronously. Yield periodically so pointer/keyboard
+    // cancellation and newer series selections are observed between frames.
+    if ((k + 1) % 4 === 0 && k + 1 < nz) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assertDecodeActive();
     }
   }
 
@@ -1529,8 +1784,7 @@ async function decodeVolume(series, ts){
   };
 }
 
-async function buildVolume(series, ts){
-  const V = await decodeVolume(series, ts);
+function buildVolume(V, series){
   Object.assign(S, {
     vol:V.vol, volC:V.volC || null, nx:V.nx, ny:V.ny, nz:V.nz, sx:V.sx, sy:V.sy, sz:V.sz,
     slope:V.slope, intercept:V.intercept, minV:V.minV, maxV:V.maxV,
@@ -1889,7 +2143,7 @@ function drawAll(){
     if (ob) fillOblique("XY");
     else if (C) img.data.set(C.subarray(base*4, (base+plane)*4));
     else { const put = pixelWriter(img.data); for (let i=0;i<plane;i++) put(i*4, f(vol[base+i])); }
-    ctx.putImageData(img,0,0); cross(ctx, c, M.XY[0], M.XY[1], "XY"); ruler("XY"); drawROI("XY"); }
+    ctx.putImageData(img,0,0); cross(views.XY, M.XY[0], M.XY[1], "XY"); ruler("XY"); drawROI("XY"); }
   // XZ (fix y)
   { const { img, ctx, c } = views.XZ;
     if (ob) fillOblique("XZ");
@@ -1899,7 +2153,7 @@ function drawAll(){
     else { const put = pixelWriter(img.data);
       for (let z=0;z<nz;z++){ const row=z*plane+iy*nx;
         for (let x=0;x<nx;x++) put((z*nx+x)*4, f(vol[row+x])); } }
-    ctx.putImageData(img,0,0); cross(ctx, c, M.XZ[0], M.XZ[1], "XZ"); ruler("XZ"); drawROI("XZ"); }
+    ctx.putImageData(img,0,0); cross(views.XZ, M.XZ[0], M.XZ[1], "XZ"); ruler("XZ"); drawROI("XZ"); }
   // YZ (fix x)
   { const { img, ctx, c } = views.YZ;
     if (ob) fillOblique("YZ");
@@ -1909,7 +2163,7 @@ function drawAll(){
     else { const put = pixelWriter(img.data);
       for (let z=0;z<nz;z++){ const base=z*plane+ix;
         for (let y=0;y<ny;y++) put((z*ny+y)*4, f(vol[base+y*nx])); } }
-    ctx.putImageData(img,0,0); cross(ctx, c, M.YZ[0], M.YZ[1], "YZ"); ruler("YZ"); drawROI("YZ"); }
+    ctx.putImageData(img,0,0); cross(views.YZ, M.YZ[0], M.YZ[1], "YZ"); ruler("YZ"); drawROI("YZ"); }
 
   if (SPINE.line || SPINE.seeds.length) for (const kk of ["XY","XZ","YZ"]) spineOverlay(kk);
 
@@ -1938,17 +2192,33 @@ function drawAll(){
   if (SPINE.cpr) cprDraw();
   if (R3) R3.syncCrosshair();
 }
-/* Crosshair lines carry the color of the view they position (Slicer-style linkage) */
+/* Crosshair lines carry the color of the view they position (Slicer-style linkage).
+   They render in a separate screen-space SVG so zooming the image never scales
+   their stroke, centre gap, or marker. */
 const CROSS_LINK = { XY:["YZ","XZ"], XZ:["YZ","XY"], YZ:["XZ","XY"] };
-function cross(ctx, c, px, py, k){
-  const [vk, hk] = CROSS_LINK[k];
-  ctx.save();
-  ctx.lineWidth = Math.max(1, c.width/500); ctx.globalAlpha = .55;
-  ctx.strokeStyle = PLANE_COLOR[S.labels[vk]] || "#f0954e";
-  ctx.beginPath(); ctx.moveTo(px+.5,0); ctx.lineTo(px+.5,c.height); ctx.stroke();
-  ctx.strokeStyle = PLANE_COLOR[S.labels[hk]] || "#f0954e";
-  ctx.beginPath(); ctx.moveTo(0,py+.5); ctx.lineTo(c.width,py+.5); ctx.stroke();
-  ctx.restore();
+function mprPlaneState(k){
+  const oblique = !!(S.rotK && OB.P && OB.O);
+  const basis = obBasis(k, oblique ? rotMatrix() : [1,0,0, 0,1,0, 0,0,1]);
+  let origin;
+  if (oblique) origin = OB.O[k];
+  else if (k === "XY") origin = [0,0,S.iz*S.sz];
+  else if (k === "XZ") origin = [0,S.iy*S.sy,0];
+  else origin = [S.ix*S.sx,0,0];
+  const [rowSpacing,columnSpacing] = planeSpacing(k);
+  return { origin, row:basis.u, column:basis.v, normal:basis.n, rowSpacing, columnSpacing };
+}
+function cross(v, px, py, k){
+  const c = v.c, current = mprPlaneState(k);
+  const lines = CROSS_LINK[k].flatMap(linked => {
+    const hit = planeIntersectionOnImage(current, mprPlaneState(linked), c.width, c.height);
+    return hit ? [{ ...hit, color:PLANE_COLOR[S.labels[linked]] || "#f0954e" }] : [];
+  });
+  v.crossOverlay = {
+    center:[px+.5, py+.5],
+    marker:true,
+    lines
+  };
+  scheduleCrossOverlay(v);
 }
 /* ============================================================
    Single-axis oblique MPR — plane-state architecture.
@@ -2183,19 +2453,179 @@ function drawROI(k){
 const setProbe = (pos, val) => { $("pPos").textContent = pos; $("pVal").textContent = val; };
 
 /* ============================================================
-   Viewport pan/zoom — a CSS transform on the canvas element.
-   The crosshair overlays are painted into canvas pixels and the
-   pointer→voxel map reads getBoundingClientRect(), so a pure
-   translate+scale keeps both correct for free. `t` carries the
-   per-view state {zoom, panX, panY[, mirror]}; pan is stored as a
-   fraction of the box so it survives relayout/resize.
+   Viewport pan/zoom — the bitmap fills a physically-aspected canvas
+   contained inside its cell. One content-rectangle contract maps
+   source pixels, pointer input, zoom anchors, mirroring, and SVG overlays.
+   `t` carries {zoom, panX, panY[, mirror]}; pan is a fraction of
+   the canvas box so it survives relayout/resize.
    ============================================================ */
 const MAXZOOM = 16;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CROSS_STYLE = Object.freeze({
+  gap:7,
+  underlay:"#000000c7", underlayWidth:3.5,
+  lineWidth:1.35, lineOpacity:.96,
+  markerOuterRadius:4.6, markerOuterFill:"#050a0dd1", markerOuterStroke:"#000000b8", markerOuterWidth:2.5,
+  markerRadius:3.25, markerFill:"#0c151af0", markerStroke:"#edf5f7", markerWidth:1.25,
+  markerDotRadius:.9, markerDotFill:"#edf5f7"
+});
+function containRect(box, aspect){
+  const out = { left:box.left, top:box.top, width:Math.max(0,box.width), height:Math.max(0,box.height) };
+  if (!(out.width && out.height && aspect > 0)) return out;
+  if (out.width/out.height > aspect){
+    const width = out.height*aspect;
+    out.left += (out.width-width)/2; out.width = width;
+  } else {
+    const height = out.width/aspect;
+    out.top += (out.height-height)/2; out.height = height;
+  }
+  return out;
+}
+function imageContentRect(cv, box = cv.getBoundingClientRect()){
+  const mmw = +(cv.dataset.mmw || 0), mmh = +(cv.dataset.mmh || 0);
+  return containRect(box, mmw > 0 && mmh > 0 ? mmw/mmh : (cv.width || 1)/(cv.height || 1));
+}
+function sourcePointInRect(point, sourceWidth, sourceHeight, rect, mirror = false){
+  let qx = point[0]/(sourceWidth || 1);
+  if (mirror) qx = 1-qx;
+  return [rect.left+qx*rect.width, rect.top+point[1]/(sourceHeight || 1)*rect.height];
+}
+function rectPointToSource(clientX, clientY, sourceWidth, sourceHeight, rect, mirror = false, clampPoint = true){
+  let qx = rect.width ? (clientX-rect.left)/rect.width : .5;
+  let qy = rect.height ? (clientY-rect.top)/rect.height : .5;
+  if (clampPoint){ qx = Math.min(1,Math.max(0,qx)); qy = Math.min(1,Math.max(0,qy)); }
+  if (mirror) qx = 1-qx;
+  return [qx*sourceWidth, qy*sourceHeight];
+}
+function clientToSourcePoint(t, clientX, clientY, clampPoint = true){
+  const cv = t.canvas || t.c;
+  return rectPointToSource(clientX,clientY,cv.width,cv.height,imageContentRect(cv),!!t.mirror,clampPoint);
+}
+function clientToViewportQ(t, clientX, clientY){
+  const cv = t.canvas || t.c, outer = cv.getBoundingClientRect(), content = imageContentRect(cv,outer);
+  const source = rectPointToSource(clientX,clientY,cv.width,cv.height,content,!!t.mirror,false);
+  const displayed = sourcePointInRect(source,cv.width,cv.height,content,!!t.mirror);
+  return [
+    outer.width ? (displayed[0]-outer.left)/outer.width : .5,
+    outer.height ? (displayed[1]-outer.top)/outer.height : .5
+  ];
+}
+function svgNode(tag, attrs){
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+}
+function ensureCrossOverlay(t){
+  const cv = t.canvas || t.c, cell = t.cell || cv?.parentElement;
+  if (!cell || !cv) return null;
+  if (t.crossSvg?.isConnected) return t.crossSvg;
+  const svg = svgNode("svg", { class:"crosshair-overlay", "aria-hidden":"true" });
+  cell.appendChild(svg);
+  t.crossSvg = svg;
+  return svg;
+}
+function crossScreenPoint(t, point){
+  const cv = t.canvas || t.c, cell = t.cell || cv.parentElement;
+  const rr = t.crossSvg?.getBoundingClientRect() || cell.getBoundingClientRect();
+  const p = sourcePointInRect(point,cv.width,cv.height,imageContentRect(cv),!!t.mirror);
+  return [p[0]-rr.left,p[1]-rr.top];
+}
+function ensureCrossNodes(t, count){
+  const svg = ensureCrossOverlay(t);
+  if (!svg) return null;
+  if (!t.crossNodes){
+    const marker = [
+      svgNode("circle",{ "vector-effect":"non-scaling-stroke" }),
+      svgNode("circle",{ "vector-effect":"non-scaling-stroke" }),
+      svgNode("circle",{})
+    ];
+    marker.forEach(n => svg.appendChild(n));
+    t.crossNodes = { groups:[], marker };
+  }
+  while (t.crossNodes.groups.length < count){
+    const group = svgNode("g",{});
+    const segments = Array.from({length:4},() => svgNode("line",{
+      "stroke-linecap":"round","vector-effect":"non-scaling-stroke"
+    }));
+    segments.forEach(n => group.appendChild(n)); svg.insertBefore(group,t.crossNodes.marker[0]);
+    t.crossNodes.groups.push({ group, segments });
+  }
+  return t.crossNodes;
+}
+function setSvgSegment(nodes, index, a, b, color){
+  const under = nodes[index*2], line = nodes[index*2+1];
+  if (!a || !b || Math.hypot(b[0]-a[0],b[1]-a[1]) < .5){
+    under.style.display = line.style.display = "none"; return;
+  }
+  const attrs = { x1:a[0],y1:a[1],x2:b[0],y2:b[1] };
+  for (const [key,value] of Object.entries(attrs)){ under.setAttribute(key,value); line.setAttribute(key,value); }
+  under.style.display = line.style.display = "";
+  under.setAttribute("stroke",CROSS_STYLE.underlay); under.setAttribute("stroke-width",CROSS_STYLE.underlayWidth);
+  line.setAttribute("stroke",color); line.setAttribute("stroke-width",CROSS_STYLE.lineWidth);
+  line.setAttribute("opacity",CROSS_STYLE.lineOpacity);
+}
+function lineSegmentsAroundCenter(a,b,center,gap = CROSS_STYLE.gap){
+  const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+  if (!len) return [];
+  const ux=dx/len,uy=dy/len;
+  const along=(center[0]-a[0])*ux+(center[1]-a[1])*uy;
+  const nearest=[a[0]+along*ux,a[1]+along*uy];
+  if (along <= 0 || along >= len || Math.hypot(center[0]-nearest[0],center[1]-nearest[1]) > 1)
+    return [[a,b]];
+  const out=[];
+  if (along > gap) out.push([a,[nearest[0]-ux*gap,nearest[1]-uy*gap]]);
+  if (len-along > gap) out.push([[nearest[0]+ux*gap,nearest[1]+uy*gap],b]);
+  return out;
+}
+function renderCrossOverlay(t){
+  const svg = ensureCrossOverlay(t);
+  if (!svg) return;
+  const d = t.crossOverlay;
+  const nodes = ensureCrossNodes(t,d?.lines?.length || 0);
+  if (!d) {
+    nodes.groups.forEach(n => n.group.style.display="none");
+    nodes.marker.forEach(n => n.style.display="none");
+    svg.dataset.lines = "0"; delete svg.dataset.marker; return;
+  }
+  const cell = t.cell || (t.canvas || t.c).parentElement;
+  const w = cell.clientWidth, h = cell.clientHeight;
+  if (!w || !h) return;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const center = crossScreenPoint(t, d.center);
+  d.lines.forEach((line,index) => {
+    const group = nodes.groups[index]; group.group.style.display="";
+    const a = crossScreenPoint(t, line.from), b = crossScreenPoint(t, line.to);
+    const parts = lineSegmentsAroundCenter(a,b,center);
+    setSvgSegment(group.segments,0,parts[0]?.[0],parts[0]?.[1],line.color);
+    setSvgSegment(group.segments,1,parts[1]?.[0],parts[1]?.[1],line.color);
+  });
+  nodes.groups.slice(d.lines.length).forEach(n => n.group.style.display="none");
+  svg.dataset.lines = String(d.lines.length);
+  if (d.marker){
+    const attrs=[
+      {cx:center[0],cy:center[1],r:CROSS_STYLE.markerOuterRadius,fill:CROSS_STYLE.markerOuterFill,stroke:CROSS_STYLE.markerOuterStroke,"stroke-width":CROSS_STYLE.markerOuterWidth},
+      {cx:center[0],cy:center[1],r:CROSS_STYLE.markerRadius,fill:CROSS_STYLE.markerFill,stroke:CROSS_STYLE.markerStroke,"stroke-width":CROSS_STYLE.markerWidth},
+      {cx:center[0],cy:center[1],r:CROSS_STYLE.markerDotRadius,fill:CROSS_STYLE.markerDotFill}
+    ];
+    nodes.marker.forEach((n,i) => { n.style.display=""; for (const [key,value] of Object.entries(attrs[i])) n.setAttribute(key,value); });
+    svg.dataset.marker = "true";
+  } else { nodes.marker.forEach(n => n.style.display="none"); delete svg.dataset.marker; }
+  svg.dataset.renderCount=String(+(svg.dataset.renderCount||0)+1);
+}
+function scheduleCrossOverlay(t){
+  if (t.crossFrame) return;
+  t.crossFrame = requestAnimationFrame(() => { t.crossFrame=0; renderCrossOverlay(t); });
+}
+function refreshCrossOverlays(){
+  for (const k of MPR_PLANES) if (views[k]?.crossOverlay) scheduleCrossOverlay(views[k]);
+  for (const st of STUDY.cells) if (st.crossOverlay) scheduleCrossOverlay(st);
+}
 function vpApply(cv, t){
   const z = t.zoom || 1, px = t.panX || 0, py = t.panY || 0;
   cv.style.transformOrigin = "50% 50%";
   // mirror innermost so pan/zoom stay in screen space regardless of the flip
   cv.style.transform = `translate(${px*100}%, ${py*100}%) scale(${z})` + (t.mirror ? " scaleX(-1)" : "");
+  if (t.crossOverlay) scheduleCrossOverlay(t);
 }
 function vpClamp(t){                       // keep the image covering the frame
   const m = Math.max(0, ((t.zoom||1)-1)/2);
@@ -2210,9 +2640,9 @@ function vpZoomTo(cv, t, qx, qy, z1){   // set zoom to z1, anchored at normalize
   t.zoom = z1; vpClamp(t); vpApply(cv, t);
 }
 function vpZoomAt(cv, t, clientX, clientY, factor){   // zoom toward the cursor; returns new level
-  const r = cv.getBoundingClientRect();
   const z1 = Math.min(MAXZOOM, Math.max(1, (t.zoom || 1)*factor));
-  vpZoomTo(cv, t, (clientX-r.left)/r.width, (clientY-r.top)/r.height, z1);
+  const [qx,qy] = clientToViewportQ(t,clientX,clientY);
+  vpZoomTo(cv, t, qx,qy,z1);
   return z1;
 }
 function vpPan(cv, t, dx, dy){
@@ -2235,10 +2665,8 @@ function bindPointer(k){
   let pinch = null, multiTouch = false; // two-finger pinch: {d, z, cx, cy}; multiTouch mutes crosshair placement
   let preTouch = null;                  // crosshair state before the first finger, restored if a pinch begins
   const toVox = e => {
-    const r = v.c.getBoundingClientRect();
-    let px = Math.min(v.c.width-1, Math.max(0, ((e.clientX-r.left)/r.width*v.c.width)|0));
-    if (v.mirror) px = v.c.width-1-px; // undo the display flip so clicks map to true voxels
-    return [ px, Math.min(v.c.height-1, Math.max(0, ((e.clientY-r.top)/r.height*v.c.height)|0)) ];
+    const [x,y] = clientToSourcePoint(v,e.clientX,e.clientY);
+    return [Math.min(v.c.width-1,x|0),Math.min(v.c.height-1,y|0)];
   };
   const place = e => {
     const [px, py] = toVox(e);
@@ -2280,9 +2708,9 @@ function bindPointer(k){
       const [a,b] = [...ptrs.values()];
       if (!a || !b) return;
       const d = Math.hypot(a.x-b.x, a.y-b.y), cx = (a.x+b.x)/2, cy = (a.y+b.y)/2;
-      const r = v.c.getBoundingClientRect();
       const z1 = Math.min(MAXZOOM, Math.max(1, pinch.z * d/(pinch.d||1)));
-      vpZoomTo(v.c, v, (cx-r.left)/r.width, (cy-r.top)/r.height, z1);
+      const [qx,qy] = clientToViewportQ(v,cx,cy);
+      vpZoomTo(v.c, v, qx,qy,z1);
       vpPan(v.c, v, cx-pinch.cx, cy-pinch.cy);
       pinch.cx = cx; pinch.cy = cy;
       mprSyncZoom(z1, k); mprBroadcast(k);
@@ -2365,6 +2793,9 @@ function syncToolTitles(){
 $("measure").onclick = () => setMeasure(!S.measure);
 $("roiBtn").onclick = () => setROI(!S.roi);
 $("clearAnnotations").onclick = clearAnnotations;
+$("exportAnnotations").onclick = exportAnnotations;
+$("importAnnotations").onclick = () => $("fAnnotations").click();
+$("fAnnotations").onchange = e => { if (e.target.files?.[0]) importAnnotationsFile(e.target.files[0]); e.target.value = ""; };
 
 function toggleInvert(){
   S.invert = !S.invert;
@@ -2408,13 +2839,51 @@ $("cmapSel").onchange = () => {
   if (R3) R3.setCmap(cmapIndex());
 };
 
+function drawSnapshotCross(ctx, cell, left, top, width, height){
+  const d = cell.crossState?.crossOverlay;
+  if (!d) return;
+  const rect={left,top,width,height};
+  const point = p => sourcePointInRect(p,cell.el.width,cell.el.height,rect,cell.mir);
+  const center = point(d.center);
+  const segment = (a,b,color) => {
+    if (Math.hypot(b[0]-a[0],b[1]-a[1]) < .5) return;
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
+    ctx.strokeStyle=CROSS_STYLE.underlay; ctx.lineWidth=CROSS_STYLE.underlayWidth; ctx.lineCap="round"; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b);
+    ctx.globalAlpha=CROSS_STYLE.lineOpacity; ctx.strokeStyle=color; ctx.lineWidth=CROSS_STYLE.lineWidth; ctx.stroke();
+    ctx.globalAlpha=1;
+  };
+  ctx.save();
+  for (const line of d.lines){
+    const a=point(line.from), b=point(line.to);
+    for (const part of lineSegmentsAroundCenter(a,b,center)) segment(part[0],part[1],line.color);
+  }
+  if (d.marker){
+    ctx.fillStyle=CROSS_STYLE.markerOuterFill; ctx.strokeStyle=CROSS_STYLE.markerOuterStroke; ctx.lineWidth=CROSS_STYLE.markerOuterWidth;
+    ctx.beginPath(); ctx.arc(...center,CROSS_STYLE.markerOuterRadius,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=CROSS_STYLE.markerFill; ctx.strokeStyle=CROSS_STYLE.markerStroke; ctx.lineWidth=CROSS_STYLE.markerWidth;
+    ctx.beginPath(); ctx.arc(...center,CROSS_STYLE.markerRadius,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=CROSS_STYLE.markerDotFill; ctx.beginPath(); ctx.arc(...center,CROSS_STYLE.markerDotRadius,0,Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+}
+function transformedContentRect(content, viewport, state){
+  const z=state?.zoom || 1, px=state?.panX || 0, py=state?.panY || 0;
+  const cx=viewport.left+viewport.width/2,cy=viewport.top+viewport.height/2;
+  return {
+    left:cx+px*viewport.width+z*(content.left-cx),
+    top:cy+py*viewport.height+z*(content.top-cy),
+    width:content.width*z,height:content.height*z
+  };
+}
+
 $("snap").onclick = () => {
   if (!S.vol) return;
   R3?.prepareSnapshot(); // preserveDrawingBuffer stays off; render immediately before the synchronous canvas copy
   let cells;
-  if (STUDY.active) cells = STUDY.cells.filter(c => c.canvas).map(c => ({ el:c.canvas, pw:c.pw, ph:c.ph, mir:c.mirror }));
+  if (STUDY.active) cells = STUDY.cells.filter(c => c.canvas).map(c => ({ el:c.canvas, pw:c.pw, ph:c.ph, mir:c.mirror, crossState:c }));
   else {
-    cells = [views.XY, views.XZ, views.YZ].map(v => ({ el:v.c, pw:v.pw, ph:v.ph, mir:v.mirror }));
+    cells = [views.XY, views.XZ, views.YZ].map(v => ({ el:v.c, pw:v.pw, ph:v.ph, mir:v.mirror, crossState:v }));
     if (SPINE.cpr?.c) cells.push({ el:SPINE.cpr.c, pw:SPINE.cpr.c.width, ph:SPINE.cpr.c.height, mir:SPINE.cpr.mirror });
     const v3 = $("v3d");
     if (v3.width > 1) cells.push({ el:v3, pw:v3.width, ph:v3.height });
@@ -2426,12 +2895,24 @@ $("snap").onclick = () => {
   out.width = CW*cols + pad*(cols-1); out.height = CW*rows + pad*(rows-1);
   const ctx = out.getContext("2d");
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, out.width, out.height);
+  const physicalCells=cells.filter(c => c.el.matches?.("canvas.slice") && c.el.dataset.mmw);
+  const physicalScale=S.trueScale && physicalCells.length
+    ? Math.min(...physicalCells.map(c => Math.min(CW/c.pw,CW/c.ph)))
+    : null;
   cells.forEach((c, i) => {
     const ox = (i%cols)*(CW+pad), oy = (i/cols|0)*(CW+pad);
-    const s = Math.min(CW/c.pw, CW/c.ph), w = c.pw*s, h = c.ph*s;
+    const scaled=physicalScale && c.el.matches?.("canvas.slice") && c.el.dataset.mmw;
+    const s = scaled ? physicalScale : Math.min(CW/c.pw, CW/c.ph), w = c.pw*s, h = c.ph*s;
+    const content={left:ox+(CW-w)/2,top:oy+(CW-h)/2,width:w,height:h};
+    const viewport=content;
+    const shown=transformedContentRect(content,viewport,c.crossState);
     ctx.save();
-    if (c.mir){ ctx.translate(ox+CW, 0); ctx.scale(-1, 1); ctx.translate(-ox, 0); } // ⇋ mirror is CSS-only — reproduce it in the export
-    ctx.drawImage(c.el, ox+(CW-w)/2, oy+(CW-h)/2, w, h);
+    ctx.beginPath();ctx.rect(ox,oy,CW,CW);ctx.clip();
+    if (c.mir){ ctx.translate(shown.left+shown.width,0);ctx.scale(-1,1);ctx.translate(-shown.left,0); }
+    ctx.drawImage(c.el,shown.left,shown.top,shown.width,shown.height);
+    ctx.restore();
+    ctx.save();ctx.beginPath();ctx.rect(ox,oy,CW,CW);ctx.clip();
+    drawSnapshotCross(ctx,c,shown.left,shown.top,shown.width,shown.height);
     ctx.restore();
   });
   const a = document.createElement("a");
@@ -2463,6 +2944,8 @@ $("helpOverlay").onpointerdown = e => { if (e.target === $("helpOverlay")) toggl
 addEventListener("keydown", e => {
   if (e.key === "Escape" && $("helpOverlay").classList.contains("show")) return toggleHelp(false);
   if (e.key === "Escape" && $("settingsPop").classList.contains("show")) return toggleSettings(false);
+  if (e.key === "Escape" && activeLoadJob && !$("drop").classList.contains("hide"))
+    return cancelActiveLoad(!!S.vol);
   if (e.key === "Escape" && S.vol && !$("drop").classList.contains("hide")) return hideDrop();
   if (e.key === "Escape" && $("infoPanel").classList.contains("show")) return toggleInfo(false);
   if (APP.page !== "viewer") return;
@@ -2511,7 +2994,6 @@ const v3add = (a,b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
 const v3scale = (a,s) => [a[0]*s, a[1]*s, a[2]*s];
 const v3len = a => Math.hypot(a[0], a[1], a[2]);
 const v3unit = a => { const l = v3len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
-const v3cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 /* volume-mm direction → patient LPS direction */
 const patDir = d => [0,1,2].map(i => S.rowD[i]*d[0] + S.colD[i]*d[1] + S.nrm[i]*d[2]);
 
@@ -3122,8 +3604,8 @@ const STUDY = { active:false, cells:[], P:null, gridMode:"auto", primaryKey:null
 function crosshairQ(st){ // normalized [0..1] position of STUDY.P within this cell's image
   if (!STUDY.P) return [0.5, 0.5];
   const [i, j] = patToVox(st.V, STUDY.P);
-  let qx = i/st.V.nx; if (st.mirror) qx = 1-qx;
-  return [clamp(qx, 1), clamp(j/st.V.ny, 1)];
+  let qx = (i+.5)/st.V.nx; if (st.mirror) qx = 1-qx;
+  return [clamp(qx, 1), clamp((j+.5)/st.V.ny, 1)];
 }
 function syncZoom(z, exceptSt){
   if (!STUDY.linkZoom) return;
@@ -3172,9 +3654,9 @@ function broadcastFocus(activeSt){
 const MPR_PLANES = ["XY","XZ","YZ"];
 function mprQ(k){ // normalized [0..1] crosshair position within plane k's image
   let qx, qy;
-  if (k === "XY"){ qx = S.ix/S.nx; qy = S.iy/S.ny; }
-  else if (k === "XZ"){ qx = S.ix/S.nx; qy = S.iz/S.nz; }
-  else { qx = S.iy/S.ny; qy = S.iz/S.nz; }
+  if (k === "XY"){ qx = (S.ix+.5)/S.nx; qy = (S.iy+.5)/S.ny; }
+  else if (k === "XZ"){ qx = (S.ix+.5)/S.nx; qy = (S.iz+.5)/S.nz; }
+  else { qx = (S.iy+.5)/S.ny; qy = (S.iz+.5)/S.nz; }
   if (views[k].mirror) qx = 1 - qx; // undo the L/R display flip
   return [clamp(qx, 1), clamp(qy, 1)];
 }
@@ -3267,6 +3749,17 @@ function destroyStudyCells(){
   STUDY.hover = null;
 }
 function drawStudyAll(){ for (const st of STUDY.cells) st.draw && st.draw(); }
+function acquiredSlicePlane(V, index){
+  const k=Math.max(0,Math.min(V.nz-1,Math.round(index)));
+  return {
+    origin:V.sliceOrigin ? V.sliceOrigin[k]
+      : [V.origin[0]+V.nrm[0]*V.sz*k,V.origin[1]+V.nrm[1]*V.sz*k,V.origin[2]+V.nrm[2]*V.sz*k],
+    row:V.sliceRowD ? V.sliceRowD[k] : V.rowD,
+    column:V.sliceColD ? V.sliceColD[k] : V.colD,
+    normal:V.sliceNrm ? V.sliceNrm[k] : V.nrm,
+    rowSpacing:V.sx,columnSpacing:V.sy
+  };
+}
 
 /* Promote a study cell to the primary (hero) view — rendered at max height */
 function setPrimary(st){
@@ -3299,7 +3792,9 @@ async function buildStudyCells(){
   for (const entry of seriesForGrid){
     try {
       if (!SUPPORTED_TS.has(entry.ts)) throw new Error(`${TS_NAME[entry.ts] || entry.ts} — not supported`);
-      if (!entry.V) entry.V = await decodeVolume(entry.slices.slice(), entry.ts);
+      if (!entry.V) entry.V = await decodeVolume(entry.slices.slice(), entry.ts, {
+        cancelled:() => build !== studyBuildId
+      });
       if (!entry.win) entry.win = autoWindowOf(entry.V);
       items.push({ entry, V: entry.V, wc: entry.win.wc, ww: entry.win.ww });
     } catch(err){ failed.push({ entry, msg: err.message || String(err) }); }
@@ -3376,54 +3871,44 @@ async function buildStudyCells(){
       if (STUDY.P){
         // Project the shared point onto THIS slice's actual plane (per-slice for
         // multi-slab stacks) so the crosshair lands exactly where it should.
-        const useS = !!V.sliceOrigin;
-        const cO = useS ? V.sliceOrigin[st.iz]
-                        : [V.origin[0]+V.nrm[0]*V.sz*st.iz, V.origin[1]+V.nrm[1]*V.sz*st.iz, V.origin[2]+V.nrm[2]*V.sz*st.iz];
-        const cR = useS ? V.sliceRowD[st.iz] : V.rowD;
-        const cC = useS ? V.sliceColD[st.iz] : V.colD;
-        const cN = useS ? V.sliceNrm[st.iz]  : V.nrm;
+        const currentPlane=acquiredSlicePlane(V,st.iz);
+        const cO=currentPlane.origin,cR=currentPlane.row,cC=currentPlane.column,cN=currentPlane.normal;
         const dP = [STUDY.P[0]-cO[0], STUDY.P[1]-cO[1], STUDY.P[2]-cO[2]];
         const fi = (dP[0]*cR[0]+dP[1]*cR[1]+dP[2]*cR[2])/V.sx;
         const fj = (dP[0]*cC[0]+dP[1]*cC[1]+dP[2]*cC[2])/V.sy;
         const perp = Math.abs(dP[0]*cN[0]+dP[1]*cN[1]+dP[2]*cN[2]); // mm from this slice
-        ctx.save();
-        ctx.lineWidth = Math.max(1, V.nx/500);
-        const L = V.nx + V.ny, drawn = [];
+        let hasReference=false;
+        const lines = [];
         for (const o of STUDY.cells){
           if (o === st || !o.V) continue;
-          const n2 = o.curNrm || o.V.nrm; // the other stack's current-slice normal
-          const t = [ cN[1]*n2[2]-cN[2]*n2[1], cN[2]*n2[0]-cN[0]*n2[2], cN[0]*n2[1]-cN[1]*n2[0] ];
-          if (Math.hypot(...t) < 0.017) continue;      // near-parallel stack (<1°): no intersection
-          let dx = (t[0]*cR[0]+t[1]*cR[1]+t[2]*cR[2])/V.sx, dy = (t[0]*cC[0]+t[1]*cC[1]+t[2]*cC[2])/V.sy;
-          const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
-          if (drawn.some(d => Math.abs(d[0]*dx + d[1]*dy) > 0.9995)) continue; // same line already drawn
-          drawn.push([dx, dy]);
-          ctx.globalAlpha = .6;
-          ctx.strokeStyle = PLANE_COLOR[planeOf(n2)] || "#f0954e";
-          ctx.beginPath(); ctx.moveTo(fi - dx*L, fj - dy*L); ctx.lineTo(fi + dx*L, fj + dy*L); ctx.stroke();
+          const otherPlane=acquiredSlicePlane(o.V,o.iz);
+          if (Math.hypot(...v3cross(cN,otherPlane.normal)) < .017) continue;
+          hasReference=true;
+          const hit=planeIntersectionOnImage(currentPlane,otherPlane,V.nx,V.ny);
+          if (!hit) continue;
+          if (lines.some(line =>
+            Math.hypot(line.from[0]-hit.from[0],line.from[1]-hit.from[1]) < 1e-4 &&
+            Math.hypot(line.to[0]-hit.to[0],line.to[1]-hit.to[1]) < 1e-4)) continue;
+          lines.push({...hit,color:PLANE_COLOR[planeOf(otherPlane.normal)] || "#f0954e"});
         }
-        if (!drawn.length){ // single-orientation study: neutral crosshair for position feedback
+        if (!hasReference){ // single-orientation study: neutral crosshair for position feedback
           const px = clamp(Math.round(fi), V.nx-1), py = clamp(Math.round(fj), V.ny-1);
-          ctx.globalAlpha = .35; ctx.strokeStyle = "#9a938c";
-          ctx.beginPath(); ctx.moveTo(px+.5, 0); ctx.lineTo(px+.5, V.ny); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(0, py+.5); ctx.lineTo(V.nx, py+.5); ctx.stroke();
+          lines.push(
+            { from:[px+.5, 0], to:[px+.5, V.ny], color:"#9a938c" },
+            { from:[0, py+.5], to:[V.nx, py+.5], color:"#9a938c" }
+          );
         }
-        if (perp <= V.sz*0.75){ // point lies on (near) this slice
-          ctx.globalAlpha = .95; ctx.fillStyle = "#f0954e";
-          ctx.beginPath(); ctx.arc(fi, fj, Math.max(2.5, V.nx/220), 0, 7); ctx.fill();
-        }
-        ctx.restore();
-      }
+        st.crossOverlay = { center:[fi+.5, fj+.5], lines, marker:perp <= V.sz*0.75 };
+      } else st.crossOverlay = null;
+      scheduleCrossOverlay(st);
       info.textContent = `z ${st.iz+1}/${V.nz} · px ${V.sx.toFixed(2)}×${V.sy.toFixed(2)} mm · W/L ${Math.round(cu.wc)}/${Math.round(cu.ww)}`
         + (multi ? ` · ∠${fmtDeg((cu.V.sliceTilt || V.sliceTilt)[st.iz] || 0)}` : "");
       if (st.slabCur && V.nz > 1) st.slabCur.style.left = (st.iz/(V.nz-1)*100) + "%";
       sl.value = st.iz;
     };
     const toVox = e => {
-      const r = cv.getBoundingClientRect();
-      let px = Math.min(V.nx-1, Math.max(0, ((e.clientX-r.left)/r.width*V.nx)|0));
-      if (st.mirror) px = V.nx-1-px;
-      return [ px, Math.min(V.ny-1, Math.max(0, ((e.clientY-r.top)/r.height*V.ny)|0)) ];
+      const [x,y]=clientToSourcePoint(st,e.clientX,e.clientY);
+      return [Math.min(V.nx-1,x|0),Math.min(V.ny-1,y|0)];
     };
     const place = e => {
       const [px, py] = toVox(e);
@@ -3480,9 +3965,9 @@ async function buildStudyCells(){
         const [a,b] = [...ptrs.values()];
         if (!a || !b) return;
         const d = Math.hypot(a.x-b.x, a.y-b.y), cx = (a.x+b.x)/2, cy = (a.y+b.y)/2;
-        const r = cv.getBoundingClientRect();
         const z1 = Math.min(MAXZOOM, Math.max(1, pinch.z * d/(pinch.d||1)));
-        vpZoomTo(cv, st, (cx-r.left)/r.width, (cy-r.top)/r.height, z1);
+        const [qx,qy]=clientToViewportQ(st,cx,cy);
+        vpZoomTo(cv,st,qx,qy,z1);
         vpPan(cv, st, cx-pinch.cx, cy-pinch.cy);
         pinch.cx = cx; pinch.cy = cy;
         syncZoom(z1, st); broadcastFocus(st);
@@ -3774,21 +4259,32 @@ function layoutCells(){
   if (line && cells.length > 1) installSplitHandles(rects,horizontal);
   else if (hero) installHeroHandle(rects);
   applyScale();
+  refreshCrossOverlays();
 }
 
 /* Common physical scale: with S.trueScale on, every visible slice view is drawn
    at the SAME mm-per-pixel so anatomy is directly comparable across cells (a
    wide-FOV survey no longer looks tiny next to a zoomed-in cross-section). The
    shared scale is the largest that still lets every image fit its cell; smaller-
-   FOV views then sit centered with margin. Off = each image fills its own cell.
-   Applied as the canvas base size; the pan/zoom transform still composes on top. */
+   FOV views then sit centered with margin. Off = each image is independently
+   contained at its physical display aspect. Explicit base dimensions avoid
+   relying on the canvas bitmap's intrinsic pixel aspect for object-fit.
+   Pan/zoom still composes on top. */
 function applyScale(){
   const canvases = [...$("grid").querySelectorAll(".cell")]
     .filter(c => c.clientWidth > 0)
     .map(c => c.querySelector("canvas.slice"))
     .filter(cv => cv && cv.dataset.mmw);
   if (!canvases.length) return;
-  if (!S.trueScale){ canvases.forEach(cv => { cv.style.width = ""; cv.style.height = ""; }); return; }
+  if (!S.trueScale){
+    canvases.forEach(cv => {
+      const cell=cv.parentElement,aspect=+cv.dataset.mmw/+cv.dataset.mmh;
+      let width=cell.clientWidth,height=width/aspect;
+      if (height > cell.clientHeight){ height=cell.clientHeight;width=height*aspect; }
+      cv.style.width=width+"px";cv.style.height=height+"px";
+    });
+    return;
+  }
   let s = Infinity;
   for (const cv of canvases){
     const cell = cv.parentElement;

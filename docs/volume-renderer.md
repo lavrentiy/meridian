@@ -56,8 +56,19 @@ npm run test:browser
 
 The test requires Node.js 22 or newer, Python 3, and a `google-chrome`
 executable. It uses the real `index.html`, vendored Three.js, and a headless
-Chrome WebGL2 context. It verifies:
+Chrome WebGL2 context. It generates an eight-slice non-identifying CT DICOM
+fixture for each run, imports it through the actual file input from a fresh
+browser profile, then verifies:
 
+- file selection, DICOM parsing/grouping/decoding, Viewer routing, and initial
+  MPR/3D workstation construction;
+- cancellation during file reading and per-frame series decoding without
+  replacing the active study;
+- letterbox-aware source/pointer/overlay mapping at physical display aspect,
+  zoom/pan and mirroring, plus exact analytical oblique, offset, near-parallel,
+  and per-slice multi-slab plane intersections;
+- retained/coalesced SVG overlay rendering and live/snapshot geometry and style
+  parity;
 - a synthetic calibrated CT volume reaches the shader and produces a canvas;
 - no WebGL error is left after texture upload and rendering;
 - transfer, composite, filled-slice, crop, camera, maximize, and oblique paths;

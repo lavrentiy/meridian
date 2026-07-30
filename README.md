@@ -29,6 +29,17 @@ the tab.
 You bring your own DICOM data — none ships with the repo (see
 [Test data](#test-data)).
 
+## Compatibility
+
+Meridian supports Chrome 113+, Edge 113+, Firefox 115 ESR+, and Safari 16.4+
+on desktop when WebGL2 and IndexedDB are available. The automated regression
+runs in Chrome; validate the target browser and graphics policy before a
+release. Without WebGL2, 2D MPR remains available but the 3D workspace is
+disabled. See [Browser and DICOM compatibility](docs/compatibility.md) for the
+full browser matrix, import contract, known DICOM limits, and recovery behavior.
+Use the [desktop golden-path checklist](docs/golden-path-checklist.md) with
+de-identified studies for release sign-off.
+
 If folder picking misbehaves over `file://`, serve it locally instead:
 
 ```bash
@@ -54,7 +65,8 @@ python3 -m http.server 8137 --bind 127.0.0.1
   Cells auto-pack by aspect ratio, or switch to fixed PACS-style grids (1×1–4×4).
 - **Patient-space linking** — click any point in any series and every other
   series jumps to it, with true localizer lines (angled acquisitions show as
-  tilted lines, like scanner scouts).
+  tilted lines, like scanner scouts). Plane-colored reference lines and the
+  centre target stay crisp and screen-sized while the anatomy is zoomed.
 - **Honest reformats** — each view is tagged **ACQUIRED**, **REFORMAT**, or
   **RENDERED**, and shows its effective pixel size, so lower through-plane
   resolution is always visible. Oblique stacks get an angle badge.
@@ -110,10 +122,12 @@ claimed vs. measured spacing, obliquity, live slice position and angle).
 ## Validation
 
 The browser regression has no npm dependencies. It requires Node.js 22 or
-newer, Python 3, and a `google-chrome` executable. It boots the real entrypoint,
-injects a synthetic calibrated CT volume, renders through WebGL2, exercises
-advanced 3D controls and oblique planes, reinitializes the renderer, and forces
-a WebGL context loss/restoration cycle:
+newer, Python 3, and a `google-chrome` executable. From a clean browser profile
+it imports a generated eight-slice, de-identified CT fixture through the real
+file chooser, verifies the Viewer workstation initializes, then renders a
+synthetic calibrated CT through WebGL2, exercises advanced 3D controls and
+oblique planes, verifies cancellable import/decode preserves the working study,
+reinitializes the renderer, and forces a WebGL context loss/restoration cycle:
 
 ```bash
 npm run test:browser

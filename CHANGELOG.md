@@ -20,6 +20,11 @@ section only when cutting a release.
 
 ### Added
 
+- Added portable JSON annotation export (`exportAnnotations`) and file import
+  (`importAnnotationsFile`) for moving ruler measurements and ROI statistics
+  between workstations or browser sessions.
+- Added versioned (v1) schema validation, IndexedDB corruption recovery, and database
+  reset (`resetAnnotationDB`) for browser annotation persistence.
 - Introduced the **Advanced Volume** workspace with maximized viewing, patient-
   axis camera presets, keyboard navigation, shift-drag panning, six-sided crop
   controls, filled MPR planes, and oblique-aware clipping.
@@ -32,11 +37,29 @@ section only when cutting a release.
   CT volume, exercises advanced controls and oblique geometry, reinitializes the
   renderer, checks WebGL errors, and forces context loss/restoration.
 - Added Advanced Volume architecture and validation documentation.
+- Added a device-scaled whole-study import memory preflight that rejects unsafe
+  selections before pixel decoding and preserves a recoverable smaller-study
+  path.
+- Added cancellable, staged study ingestion and series decoding. Cancelled or
+  superseded work can no longer replace the active study, and decoded active
+  series are reused by the acquired-series layout.
+- Added a synthetic reference-geometry regression matrix covering contained
+  image bounds, mirrored coordinate round trips, analytical oblique and offset
+  plane intersections, per-slice multi-slab origins, near-parallel suppression,
+  retained SVG nodes, redraw coalescing, and snapshot style parity.
 - Added this retrospective changelog, mandatory contributor guidance, a pull-
   request checklist, and an automated pull-request changelog check.
 
 ### Changed
 
+- Moved MPR crosshairs and acquired-series localizer lines into a crisp
+  screen-space overlay with plane colors, a centre gap, and a restrained target
+  marker whose stroke and size remain constant while the image is zoomed.
+- Unified source-pixel, pointer, zoom-anchor, mirror, and overlay projection
+  through a letterbox-aware contained-image rectangle, including physical-scale
+  layouts and pixel-centre focus anchors.
+- Retained and reused SVG overlay nodes, coalesced invalidations to one render
+  per animation frame, and centralized live/snapshot line and marker styling.
 - Replaced the 8-bit GPU volume with an `R16F` half-float representation, using
   nearest filtering only when linear half-float filtering is unavailable.
 - Made composite opacity independent of ray sample count, calculated gradients
@@ -53,14 +76,25 @@ section only when cutting a release.
   loss and rebuilds the active volume successfully.
 - Made 3D slice outlines, filled planes, and crosshair clipping follow the true
   oblique MPR basis instead of remaining axis-aligned.
+- Derived MPR reference lines and acquired-series localizers from exact clipped
+  plane-plane intersections, using the selected slice's actual origin, axes,
+  spacing, and normal for multi-slab acquisitions and suppressing near-parallel
+  pairs.
 - Added explicit WebGL2 fallback and recovery status instead of leaving a silent
   or dead 3D canvas.
 
 ### Maintenance
 
+- Defined the Reference Geometry & Viewer Overlay Hardening sprint, including
+  implementation handover, correctness risks, work packages, regression matrix,
+  acceptance criteria, and explicit non-goals.
 - Reconciled the README, contributor guide, renderer contract, and roadmap with
   the implemented Advanced Volume behavior, automated coverage, test-runtime
   requirements, and remaining release work.
+- Extended the browser regression to import a generated de-identified CT series
+  through the real file chooser before exercising the workstation, and documented
+  the supported desktop browser baseline, DICOM limits, recovery behavior, and
+  release golden-path checklist and next-slice handoff.
 
 ## [2026-07-19]
 
