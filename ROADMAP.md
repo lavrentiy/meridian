@@ -35,11 +35,19 @@ recorded manual pass with representative de-identified studies. Detailed
 starting state, risks, work packages, and acceptance criteria are in
 [`docs/sprint-reference-geometry-handover.md`](docs/sprint-reference-geometry-handover.md).
 
-Implementation status — 2026-07-29: the unified contained-image mapping,
+Implementation status — 2026-07-30: the unified contained-image mapping,
 analytical MPR/acquired plane intersections, retained/coalesced SVG overlay,
 shared snapshot styling, and synthetic regression matrix are complete. The
-external de-identified manual study pass remains the sprint exit gate; its
-pending record is in [`docs/golden-path-checklist.md`](docs/golden-path-checklist.md).
+external study pass is now recorded in
+[`docs/golden-path-checklist.md`](docs/golden-path-checklist.md): a real
+five-series MR study, including a 37-slice four-slab oblique acquisition,
+passed 25/25 numeric geometry assertions with worst-case plane residuals below
+1e-13 mm.
+
+The sprint's geometry gate is therefore met. Two items remain before the wider
+release gate: the study set is MR-only (no CT, compressed, color, large, or
+invalid-input coverage), and the run used software WebGL2, so per-GPU
+compatibility rows and the final visual tuning in work package 6 are still open.
 
 ## Before Android
 

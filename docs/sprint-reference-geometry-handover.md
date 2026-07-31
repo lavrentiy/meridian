@@ -22,9 +22,16 @@ Implemented in the current worktree:
   live/snapshot style contract; and
 - a synthetic browser regression matrix for the automated cases below.
 
-`npm run test:browser` passes. The external de-identified orthogonal/oblique
-manual pass is not complete; its run record is intentionally left pending in
-`docs/golden-path-checklist.md`.
+`npm run test:browser` passes.
+
+Update — 2026-07-30: the external orthogonal/oblique pass is complete and
+recorded in `docs/golden-path-checklist.md`. A real five-series MR study,
+including a 37-slice four-slab oblique acquisition spanning 33°, passed 25/25
+numeric assertions driven through the real file input and application
+entrypoint. Worst-case pointer agreement was 2.3e-13 CSS px and worst-case
+plane residual 2.9e-14 mm. The run was numeric, on software WebGL2, and MR-only;
+modality breadth, per-GPU rows, near-parallel suppression against real data, and
+the work-package-6 visual tuning remain open.
 
 ## Starting state
 

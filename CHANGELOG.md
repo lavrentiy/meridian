@@ -85,6 +85,14 @@ section only when cutting a release.
 
 ### Maintenance
 
+- Recorded the reference-geometry external study pass in the golden-path
+  checklist. A real five-series MR study, including a 37-slice four-slab oblique
+  acquisition, was driven through the real file input and passed 25/25 numeric
+  geometry assertions: worst pointer agreement 2.3e-13 CSS px, worst plane
+  residual 2.9e-14 mm, one coalesced overlay render under cine plus resize, and
+  zero snapshot-to-live offset. Documented the run's limits — MR-only modality
+  coverage, software WebGL2, unexercised near-parallel suppression, and no human
+  visual judgement — so the wider release gate is not implied to be met.
 - Defined the Reference Geometry & Viewer Overlay Hardening sprint, including
   implementation handover, correctness risks, work packages, regression matrix,
   acceptance criteria, and explicit non-goals.

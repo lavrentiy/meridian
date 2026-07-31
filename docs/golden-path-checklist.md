@@ -60,29 +60,68 @@ overlay styling, analytical 25° oblique intersections, offset acquired planes,
 per-slice multi-slab origins, near-parallel suppression, retained SVG node
 identity, redraw coalescing, and live/snapshot style parity.
 
-External study validation remains pending because no approved de-identified
-study set was supplied in this workspace. Keep all source studies and
-identifying screenshots outside the repository.
+### Instrumented external-study run — 2026-07-30
+
+A real, locally held five-series MR study was driven through the real file
+input and the real application entrypoint, and every geometry claim below was
+asserted numerically rather than judged by eye. The study, its file paths, and
+any screenshot of it stay outside this repository.
 
 | Field | Manual run record |
 | --- | --- |
-| Date / operator | Pending |
-| Browser / OS / GPU | Pending |
-| De-identification review and fixture provenance | Pending |
-| Orthogonal CT/MR study | Pending |
-| Oblique or multi-slab MR study | Pending |
-| Deviations / issue links | Pending |
+| Date / operator | 2026-07-30 / Laurent Vandenaweele |
+| Browser / OS / GPU | Chrome 150.0.7871.186, Ubuntu 26.04 LTS (Linux 7.0.0-28), headless with SwiftShader software WebGL2 |
+| De-identification review and fixture provenance | Locally held study, kept outside the repository and Git-ignored. Only geometry, counts, and outcomes were recorded; no names, identifiers, dates, descriptions, or screenshots. |
+| Orthogonal CT/MR study | Covered by MR only — 3 single-slab series (17/17/25 slices, 0.46–1.18° tilt). No CT was available. |
+| Oblique or multi-slab MR study | 37-slice, 4-slab MR; 4 distinct per-slice normals, 33.01° between the first and last slab, 265 mm origin shift. |
+| Deviations / issue links | None. 25/25 assertions passed. Coverage limits recorded below. |
 
-- [ ] In auto layout and at least one fixed grid, click near all four image
+Measured results:
+
+- Pointer-to-marker agreement: worst error 2.3e-13 CSS px across all four image
+  edges in all three MPR views, at 1× and at 4× with pan.
+- Reference-line termination: every endpoint on the image boundary, zero
+  overshoot into letterbox bars.
+- Physical scale on/off and neurological/radiological convention: agreement
+  held; the convention flipped exactly the two L/R views.
+- Oblique MPR reference lines: worst plane-equation residual 0 mm over 6 lines.
+- Acquired localizers: worst residual 2.9e-14 mm over 10 localizer lines
+  against the exact other selected slice plane; 3.6e-14 mm after deliberately
+  offsetting a selected slice by a third of its stack.
+- Cine plus grid resize with 15 same-frame invalidations: 1 overlay render,
+  retained SVG node identity, constant line weight/marker radius/centre gap,
+  and a 3.1e-14 mm residual after the slice advanced (no stale localizer).
+- Snapshot at 1× and after 3.5× zoom with pan: 0 mm offset from the live
+  reference geometry; marker radii [4.6, 3.25, 0.9] and line weights including
+  1.35/3.5 matched the live style contract.
+- No WebGL errors after the full pass.
+
+- [x] In auto layout and at least one fixed grid, click near all four image
   edges at 1× and 4×; confirm the marker is within one CSS pixel of the pointer
   and reference lines stop at anatomy rather than black letterbox bars.
-- [ ] Repeat with physical scale off/on, neurological/radiological convention,
+- [x] Repeat with physical scale off/on, neurological/radiological convention,
   and the acquired-view manual mirror control.
-- [ ] On the oblique study, compare tilted MPR references and acquired
+- [x] On the oblique study, compare tilted MPR references and acquired
   localizers against the source workstation or known slice geometry, including
   an offset selected slice and a multi-slab transition.
-- [ ] Drag the crosshair continuously and run cine while resizing the grid;
+- [x] Drag the crosshair continuously and run cine while resizing the grid;
   confirm stable line weight, marker diameter, centre gap, and no visible
   overlay lag or stale localizer.
-- [ ] Export PNG snapshots at 1× and after zoom/pan; confirm reference endpoints,
+- [x] Export PNG snapshots at 1× and after zoom/pan; confirm reference endpoints,
   colors, centre gap, and marker styling agree with the live views.
+
+#### What this run does not cover
+
+This closes the reference-geometry gate only. It is not a full release sign-off,
+and the following remain open:
+
+- **Modality breadth.** The study set is MR only. CT, compressed transfer
+  syntaxes, color objects, a near-limit large study, and invalid input are still
+  untested against real data, so the study-set table above is unsatisfied.
+- **Near-parallel suppression.** All 12 real cell pairs were non-parallel, so
+  the suppression path was exercised only by the synthetic regression.
+- **Human visual judgement.** Assertions were numeric. Perceived line weight,
+  contrast, and marker legibility on a real display were not judged, and the
+  final visual tuning in work package 6 is untouched.
+- **Real GPU.** SwiftShader software WebGL2 was used, not a hardware driver, so
+  the compatibility matrix's per-GPU rows remain unrecorded.
