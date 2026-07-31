@@ -14,14 +14,15 @@
 ![Meridian — linked sagittal, coronal, and axial acquired series](docs/hero.png)
 
 Open [index.html](index.html) to enter the Meridian workstation. Its routed
-Overview, Viewer, and Series workspaces stay inside one portable offline HTML
-app. Drop a study folder to get linked axial / coronal / sagittal MPR views
-plus a WebGL2 raycast 3D volume. No upload and no network — everything runs in
-the tab.
+Overview, Viewer, and Series workspaces run as one portable offline app — plain
+HTML with classic scripts, no build step and no bundler, so it opens straight
+from `file://`. Keep `src/` and `lib/` next to `index.html`. Drop a study folder
+to get linked axial / coronal / sagittal MPR views plus a WebGL2 raycast 3D
+volume. No upload and no network — everything runs in the tab.
 
 ## Quick start
 
-1. Clone or download this repo (keep `lib/` next to `index.html`).
+1. Clone or download this repo (keep `src/` and `lib/` next to `index.html`).
 2. Open `index.html` in a modern browser (WebGL2 required for the 3D view).
 3. From **Overview**, drop a DICOM study folder onto the window or use
    **Choose study folder** / **Select DICOM files**.
