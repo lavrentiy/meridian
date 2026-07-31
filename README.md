@@ -14,20 +14,32 @@
 ![Meridian — linked sagittal, coronal, and axial acquired series](docs/hero.png)
 
 Open [index.html](index.html) to enter the Meridian workstation. Its routed
-Overview, Viewer, and Series workspaces stay inside one portable offline HTML
-app. Drop a study folder to get linked axial / coronal / sagittal MPR views
-plus a WebGL2 raycast 3D volume. No upload and no network — everything runs in
-the tab.
+Overview, Viewer, and Series workspaces run as one portable offline app — plain
+HTML with classic scripts, no build step and no bundler, so it opens straight
+from `file://`. Keep `src/` and `lib/` next to `index.html`. Drop a study folder
+to get linked axial / coronal / sagittal MPR views plus a WebGL2 raycast 3D
+volume. No upload and no network — everything runs in the tab.
 
 ## Quick start
 
-1. Clone or download this repo (keep `lib/` next to `index.html`).
+1. Clone or download this repo (keep `src/` and `lib/` next to `index.html`).
 2. Open `index.html` in a modern browser (WebGL2 required for the 3D view).
 3. From **Overview**, drop a DICOM study folder onto the window or use
    **Choose study folder** / **Select DICOM files**.
 
 You bring your own DICOM data — none ships with the repo (see
 [Test data](#test-data)).
+
+## Compatibility
+
+Meridian supports Chrome 113+, Edge 113+, Firefox 115 ESR+, and Safari 16.4+
+on desktop when WebGL2 and IndexedDB are available. The automated regression
+runs in Chrome; validate the target browser and graphics policy before a
+release. Without WebGL2, 2D MPR remains available but the 3D workspace is
+disabled. See [Browser and DICOM compatibility](docs/compatibility.md) for the
+full browser matrix, import contract, known DICOM limits, and recovery behavior.
+Use the [desktop golden-path checklist](docs/golden-path-checklist.md) with
+de-identified studies for release sign-off.
 
 If folder picking misbehaves over `file://`, serve it locally instead:
 
@@ -54,7 +66,8 @@ python3 -m http.server 8137 --bind 127.0.0.1
   Cells auto-pack by aspect ratio, or switch to fixed PACS-style grids (1×1–4×4).
 - **Patient-space linking** — click any point in any series and every other
   series jumps to it, with true localizer lines (angled acquisitions show as
-  tilted lines, like scanner scouts).
+  tilted lines, like scanner scouts). Plane-colored reference lines and the
+  centre target stay crisp and screen-sized while the anatomy is zoomed.
 - **Honest reformats** — each view is tagged **ACQUIRED**, **REFORMAT**, or
   **RENDERED**, and shows its effective pixel size, so lower through-plane
   resolution is always visible. Oblique stacks get an angle badge.
@@ -110,10 +123,12 @@ claimed vs. measured spacing, obliquity, live slice position and angle).
 ## Validation
 
 The browser regression has no npm dependencies. It requires Node.js 22 or
-newer, Python 3, and a `google-chrome` executable. It boots the real entrypoint,
-injects a synthetic calibrated CT volume, renders through WebGL2, exercises
-advanced 3D controls and oblique planes, reinitializes the renderer, and forces
-a WebGL context loss/restoration cycle:
+newer, Python 3, and a `google-chrome` executable. From a clean browser profile
+it imports a generated eight-slice, de-identified CT fixture through the real
+file chooser, verifies the Viewer workstation initializes, then renders a
+synthetic calibrated CT through WebGL2, exercises advanced 3D controls and
+oblique planes, verifies cancellable import/decode preserves the working study,
+reinitializes the renderer, and forces a WebGL context loss/restoration cycle:
 
 ```bash
 npm run test:browser

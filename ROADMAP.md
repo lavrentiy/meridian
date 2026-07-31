@@ -1,12 +1,90 @@
+---
+project: "meridian"
+status: active
+current_sprint: "Reference Geometry & Viewer Overlay Hardening"
+last_updated: "2026-07-29"
+manager: "AGY-Orchestrator"
+active_locks: []
+---
+
 # Meridian roadmap
 
 Meridian is currently a local-first browser workstation for research and
 education. The roadmap below keeps the existing browser experience as the
 reference implementation and treats Android as a final delivery milestone.
 
+## Current sprint: Reference Geometry & Viewer Overlay Hardening
+
+Make crosshairs and plane-colored reference/localizer lines spatially exact and
+visually stable across letterboxed layouts, true physical scale, zoom/pan,
+mirroring, oblique MPR, and multi-series acquired views.
+
+Sprint priorities:
+
+1. Establish one image-content rectangle and coordinate-mapping contract for
+   overlays, pointer input, zoom anchors, mirroring, and snapshots.
+2. Replace axis-aligned/point-anchored approximations with exact MPR and
+   acquired-series plane intersections.
+3. Reuse persistent overlay nodes, coalesce refresh work, and centralize the
+   live/snapshot visual style.
+4. Add synthetic regression coverage for letterboxing, mirroring, oblique and
+   offset planes, zoom/pan, cine stability, and snapshot parity.
+
+Exit requires analytical geometry tests, the full browser regression, and a
+recorded manual pass with representative de-identified studies. Detailed
+starting state, risks, work packages, and acceptance criteria are in
+[`docs/sprint-reference-geometry-handover.md`](docs/sprint-reference-geometry-handover.md).
+
+Implementation status — 2026-07-30: the unified contained-image mapping,
+analytical MPR/acquired plane intersections, retained/coalesced SVG overlay,
+shared snapshot styling, and synthetic regression matrix are complete. The
+external study pass is now recorded in
+[`docs/golden-path-checklist.md`](docs/golden-path-checklist.md): a real
+five-series MR study, including a 37-slice four-slab oblique acquisition,
+passed 25/25 numeric geometry assertions with worst-case plane residuals below
+1e-13 mm.
+
+The sprint's geometry gate is therefore met. Two items remain before the wider
+release gate: the study set is MR-only (no CT, compressed, color, large, or
+invalid-input coverage), and the run used software WebGL2, so per-GPU
+compatibility rows and the final visual tuning in work package 6 are still open.
+
 ## Before Android
 
 ### 1. Establish a reproducible release baseline
+
+#### Execution status — 2026-07-23
+
+Completed in the repository:
+
+- Desktop support baseline, WebGL2 expectations, file-import contract, DICOM
+  limitations, fallback behavior, and recovery behavior are documented in
+  [`docs/compatibility.md`](docs/compatibility.md).
+- `npm run test:browser` now starts from a clean Chrome profile, imports a
+  generated eight-slice non-identifying CT series through the real file chooser,
+  and verifies Viewer/MPR/3D workstation initialization before its Advanced
+  Volume and context-recovery checks.
+- The generated fixture is temporary and is deleted after each test run; no
+  representative patient or public study data is committed to this repository.
+- A release sign-off matrix is available in
+  [`docs/golden-path-checklist.md`](docs/golden-path-checklist.md).
+
+Still required before this gate can be signed off:
+
+- Obtain and de-identification-review an external CT, MR/oblique or enhanced
+  multiframe, compressed, color, large, and invalid-input study set; keep it
+  outside the repository.
+- Record clean-checkout results for every desktop browser/OS/GPU target in the
+  compatibility matrix and publish any deviations as known issues.
+
+#### Following implementation slice
+
+Whole-study memory preflight and cancellable, staged ingestion now run before
+the active study is replaced. File parsing and per-frame decoding can be
+cancelled, stale jobs cannot commit over a newer selection, and the selected
+series is decoded and cached first so the workstation can reuse it while the
+acquired-series layout prepares companion series. Follow with truly progressive
+companion-series rendering and deferred decoding/eviction for inactive series.
 
 - Document supported desktop browsers, minimum versions, and WebGL2
   expectations.
@@ -40,13 +118,19 @@ reference implementation and treats Android as a final delivery milestone.
 
 ### 4. Make storage and file contracts portable
 
-- Define the study import contract for individual files, folders, and Android
-  content URIs; preserve user privacy and avoid copying PHI unnecessarily.
-- Version annotation records and add corruption/reset behavior for IndexedDB.
-- Decide whether Android needs durable study/session recovery beyond the current
-  annotation persistence.
-- Add export/import behavior for annotations if users need to move studies or
-  sessions between devices.
+#### Execution status — 2026-07-23
+
+Completed in the repository:
+
+- Versioned schema (v1) for annotation storage in browser IndexedDB.
+- Graceful corruption recovery and database reset (`resetAnnotationDB`) for IndexedDB open errors or schema mismatches.
+- Portable JSON annotation export (`exportAnnotations`) and import (`importAnnotationsFile`) to move ruler measurements and ROI statistics between devices or sessions.
+- Real-entrypoint test coverage for annotation snapshot, clearing, export/import file parsing, and IndexedDB reset recovery in `tests/volume-renderer.browser-test.js`.
+
+Still required:
+
+- Define Android content-URI study loading and privacy-preserving file handles.
+- Decide whether Android needs durable study/session caching beyond annotation persistence.
 
 ### 5. Harden the browser release
 
