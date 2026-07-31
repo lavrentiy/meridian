@@ -85,12 +85,14 @@ section only when cutting a release.
 
 ### Maintenance
 
-- Split the spine/CPR, study-layout, and advanced-volume sections out of the
-  `index.html` inline script into `src/spine-cpr.js`, `src/study-layout.js`, and
-  `src/advanced-volume.js`, reducing `index.html` from 4,866 to 3,071 lines. They
-  are classic scripts loaded in the original execution order, so the app keeps
-  its shared global scope, needs no build step, and still opens from `file://`.
-  Contributors must now keep `src/` beside `index.html` and `lib/`.
+- Split the application-shell/ingestion, spine/CPR, study-layout, and
+  advanced-volume sections out of the `index.html` inline script into
+  `src/app-shell.js`, `src/spine-cpr.js`, `src/study-layout.js`, and
+  `src/advanced-volume.js`, reducing `index.html` from 4,866 to 2,185 lines and
+  its inline script from 4,124 to about 1,440. They are classic scripts loaded
+  in the original execution order, so the app keeps its shared global scope,
+  needs no build step, and still opens from `file://`. Contributors must now
+  keep `src/` beside `index.html` and `lib/`.
 - Recorded the reference-geometry external study pass in the golden-path
   checklist. A real five-series MR study, including a 37-slice four-slab oblique
   acquisition, was driven through the real file input and passed 25/25 numeric
