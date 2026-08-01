@@ -69,7 +69,7 @@ function cdp(wsUrl){
 
 /* Start a static server plus a headless Chrome on a clean profile and attach to
    the page target. Returns the evaluation helpers the tests actually use. */
-async function launch({ port = 8137, hash = "#viewer" } = {}){
+async function launch({ port = 8137, hash = "#viewer", windowSize = null } = {}){
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "meridian-chrome-"));
   const server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1"], {
     cwd: root,
@@ -86,13 +86,20 @@ async function launch({ port = 8137, hash = "#viewer" } = {}){
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--remote-allow-origins=*",
+    ...(windowSize ? [`--window-size=${windowSize}`] : []),
     `http://127.0.0.1:${port}/${hash}`
   ], { stdio: ["ignore", "ignore", "pipe"] });
 
   const dispose = async () => {
     await Promise.all([stop(chrome), stop(server)]);
-    // Chrome can finish a profile-file write just after its process exits.
-    fs.rmSync(profile, { recursive:true, force:true, maxRetries:3, retryDelay:100 });
+    // Chrome can still be writing profile files as its process exits, which
+    // surfaces as ENOTEMPTY on the directory. A leftover temp profile is not a
+    // test failure — never let cleanup mask or invent one.
+    try {
+      fs.rmSync(profile, { recursive:true, force:true, maxRetries:5, retryDelay:150 });
+    } catch (error) {
+      console.warn(`Left a temporary Chrome profile behind (${error.code}): ${profile}`);
+    }
   };
 
   try {

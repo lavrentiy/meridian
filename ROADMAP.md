@@ -85,7 +85,9 @@ Still required before this gate can be signed off:
 - Obtain and de-identification-review a CT study and a study near the documented
   decoded-memory limit; keep both outside the repository. The MR/oblique,
   multiframe, compressed, color, and invalid-input rows are covered as of
-  2026-08-01.
+  2026-08-01. Both remaining rows are blocked on source data — no raw CT or
+  near-limit study is available as of 2026-08-01 — so this gate cannot be signed
+  off on effort alone.
 - Record clean-checkout results for every desktop browser/OS/GPU target in the
   compatibility matrix and publish any deviations as known issues.
 

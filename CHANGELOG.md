@@ -96,6 +96,9 @@ section only when cutting a release.
 - Extracted the headless-Chrome launch, DevTools attach, page evaluation, and
   file-input helpers into `tests/harness.js`, shared by both browser
   regressions. `npm test` now runs the synthetic suite and the modality suite.
+- Stopped a leftover temporary Chrome profile from failing an otherwise passing
+  test run; cleanup now warns instead of throwing `ENOTEMPTY`. Added an optional
+  window size to the test harness.
 - Recorded the modality-breadth run in the golden-path checklist, closing the
   compressed, color, multiframe, and invalid-input rows of the study set. CT and
   a near-limit large study remain uncovered, and the run was again on software
