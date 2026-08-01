@@ -134,6 +134,18 @@ reinitializes the renderer, and forces a WebGL context loss/restoration cycle:
 npm run test:browser
 ```
 
+A second regression covers what a generated fixture cannot prove — compressed
+transfer syntaxes against an uncompressed reference, color photometric
+conversion, multiframe expansion, and invalid-input recovery. It needs real
+DICOM objects under a Git-ignored `testdata/` directory and skips when they are
+absent:
+
+```bash
+npm run test:modality
+```
+
+`npm test` runs both.
+
 See [Advanced volume renderer](docs/volume-renderer.md) for the rendering
 contract, fallback behavior, and remaining validation work.
 

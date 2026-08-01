@@ -2,7 +2,7 @@
 project: "meridian"
 status: active
 current_sprint: "Reference Geometry & Viewer Overlay Hardening"
-last_updated: "2026-07-29"
+last_updated: "2026-08-01"
 manager: "AGY-Orchestrator"
 active_locks: []
 ---
@@ -44,10 +44,21 @@ five-series MR study, including a 37-slice four-slab oblique acquisition,
 passed 25/25 numeric geometry assertions with worst-case plane residuals below
 1e-13 mm.
 
-The sprint's geometry gate is therefore met. Two items remain before the wider
-release gate: the study set is MR-only (no CT, compressed, color, large, or
-invalid-input coverage), and the run used software WebGL2, so per-GPU
-compatibility rows and the final visual tuning in work package 6 are still open.
+The sprint's geometry gate is therefore met.
+
+Implementation status — 2026-08-01: `npm run test:modality` adds a
+modality-breadth regression over real DICOM objects and closes the compressed,
+color, multiframe, and invalid-input rows of the study set. Four lossless
+transfer syntaxes decode bit-identically to the uncompressed reference, color
+objects retain chroma in an opaque RGBA volume, a multiframe object expands to
+its frames, and five invalid inputs are refused with the active study intact.
+Results and limits are in
+[`docs/golden-path-checklist.md`](docs/golden-path-checklist.md).
+
+Three items remain before the wider release gate: no CT study and no near-limit
+large study are available locally, the runs used software WebGL2 so per-GPU
+compatibility rows are unrecorded, and the final visual tuning in work package 6
+is still open.
 
 ## Before Android
 
@@ -71,9 +82,10 @@ Completed in the repository:
 
 Still required before this gate can be signed off:
 
-- Obtain and de-identification-review an external CT, MR/oblique or enhanced
-  multiframe, compressed, color, large, and invalid-input study set; keep it
-  outside the repository.
+- Obtain and de-identification-review a CT study and a study near the documented
+  decoded-memory limit; keep both outside the repository. The MR/oblique,
+  multiframe, compressed, color, and invalid-input rows are covered as of
+  2026-08-01.
 - Record clean-checkout results for every desktop browser/OS/GPU target in the
   compatibility matrix and publish any deviations as known issues.
 

@@ -47,6 +47,14 @@ section only when cutting a release.
   image bounds, mirrored coordinate round trips, analytical oblique and offset
   plane intersections, per-slice multi-slab origins, near-parallel suppression,
   retained SVG nodes, redraw coalescing, and snapshot style parity.
+- Added a modality-breadth browser regression (`npm run test:modality`) that
+  drives real DICOM objects through the file input: four lossless transfer
+  syntaxes are asserted bit-identical to the uncompressed reference, RGB and
+  YBR_FULL_422 objects are checked for chroma and opaque RGBA, a multiframe
+  object is checked for frame expansion, five invalid inputs are refused with
+  the active study intact, and whole-study preflight is exercised against real
+  series geometry. The suite skips with an explicit message when the locally
+  held study set is absent, so a clean checkout still passes.
 - Added this retrospective changelog, mandatory contributor guidance, a pull-
   request checklist, and an automated pull-request changelog check.
 
@@ -85,6 +93,13 @@ section only when cutting a release.
 
 ### Maintenance
 
+- Extracted the headless-Chrome launch, DevTools attach, page evaluation, and
+  file-input helpers into `tests/harness.js`, shared by both browser
+  regressions. `npm test` now runs the synthetic suite and the modality suite.
+- Recorded the modality-breadth run in the golden-path checklist, closing the
+  compressed, color, multiframe, and invalid-input rows of the study set. CT and
+  a near-limit large study remain uncovered, and the run was again on software
+  WebGL2, so the per-GPU rows stay open.
 - Split the `index.html` inline script into nine files under `src/`:
   `app-shell.js`, `windowing.js`, `mpr-views.js`, `oblique-mpr.js`,
   `viewport.js`, `tools.js`, `spine-cpr.js`, `study-layout.js`, and

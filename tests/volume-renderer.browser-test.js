@@ -4,10 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { launch, delay } = require("./harness.js");
 
-const root = path.resolve(__dirname, "..");
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), "meridian-chrome-"));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "meridian-dicom-"));
 
 function even(value, pad = " "){
@@ -70,111 +68,14 @@ function writeFixtureSeries(){
 }
 
 const fixtureFiles = writeFixtureSeries();
-const server = spawn("python3", ["-m", "http.server", "8137", "--bind", "127.0.0.1"], {
-  cwd: root,
-  stdio: ["ignore", "pipe", "pipe"]
-});
-const chrome = spawn("google-chrome", [
-  "--headless=new",
-  "--no-sandbox",
-  "--disable-dev-shm-usage",
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--enable-unsafe-swiftshader",
-  "--use-angle=swiftshader",
-  "--remote-debugging-port=0",
-  `--user-data-dir=${profile}`,
-  "--remote-allow-origins=*",
-  "http://127.0.0.1:8137/#viewer"
-], { stdio: ["ignore", "ignore", "pipe"] });
-
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function stop(process){
-  if (process.exitCode !== null) return;
-  await new Promise(resolve => {
-    const force = setTimeout(() => process.kill("SIGKILL"), 2000);
-    process.once("exit", () => { clearTimeout(force); resolve(); });
-    process.kill("SIGTERM");
-  });
-}
-
-function devtoolsUrl(){
-  return new Promise((resolve, reject) => {
-    let buffer = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome DevTools endpoint timed out: ${buffer}`)), 15000);
-    chrome.stderr.on("data", chunk => {
-      buffer += chunk;
-      const match = buffer.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match){ clearTimeout(timer); resolve(match[1]); }
-    });
-    chrome.once("exit", code => reject(new Error(`Chrome exited before DevTools was ready (${code})`)));
-  });
-}
-
-function cdp(wsUrl){
-  const ws = new WebSocket(wsUrl);
-  let nextId = 1;
-  const pending = new Map();
-  ws.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (!message.id) return;
-    const job = pending.get(message.id);
-    if (!job) return;
-    pending.delete(message.id);
-    if (message.error) job.reject(new Error(message.error.message));
-    else job.resolve(message.result);
-  };
-  const ready = new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error("Chrome DevTools websocket failed"));
-  });
-  return {
-    ready,
-    close: () => ws.close(),
-    send(method, params = {}, sessionId) {
-      const id = nextId++;
-      const message = { id, method, params };
-      if (sessionId) message.sessionId = sessionId;
-      ws.send(JSON.stringify(message));
-      return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-    }
-  };
-}
+let session = null;
 
 async function main(){
-  const endpoint=devtoolsUrl();
-  await delay(300);
-  const browser = cdp(await endpoint);
-  await browser.ready;
-  const { targetInfos } = await browser.send("Target.getTargets");
-  const page = targetInfos.find(target => target.type === "page");
-  assert(page, "Chrome did not create a page target");
-  const { sessionId } = await browser.send("Target.attachToTarget", { targetId:page.targetId, flatten:true });
-  await browser.send("Runtime.enable", {}, sessionId);
-  await delay(700);
+  session = await launch();
+  const { evaluate, setFiles } = session;
 
-  const evaluate = async (expression, awaitPromise = false) => {
-    const result = await browser.send("Runtime.evaluate", {
-      expression,
-      awaitPromise,
-      returnByValue:true
-    }, sessionId);
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || "Page evaluation failed");
-    return result.result.value;
-  };
-
-  // Set actual files on the real input rather than manufacturing application
-  // state. The fixture is generated per run, contains no patient data, and
-  // validates the parser, grouping, decoder, volume construction, routing, and
-  // initial renderer together from a clean browser profile.
-  const { root: documentRoot } = await browser.send("DOM.getDocument", {}, sessionId);
-  const { nodeId: fileInput } = await browser.send("DOM.querySelector", {
-    nodeId: documentRoot.nodeId,
-    selector: "#fFiles"
-  }, sessionId);
-  assert(fileInput, "the DICOM file input should exist");
-  await browser.send("DOM.setFileInputFiles", { files:fixtureFiles, nodeId:fileInput }, sessionId);
+  // The fixture is generated per run and contains no patient data.
+  await setFiles("#fFiles", fixtureFiles);
   const imported = await evaluate(`new Promise(resolve => {
     const started = performance.now();
     const poll = () => {
@@ -487,11 +388,11 @@ async function main(){
   if (screenshotPath){
     await evaluate('toggleVolumeMax(true);set3DToolsOpen(true);toggleCropPanel(true)');
     await delay(200);
-    await browser.send("Page.enable", {}, sessionId);
-    const shot=await browser.send("Page.captureScreenshot", {format:"png"}, sessionId);
+    await session.send("Page.enable", {});
+    const shot=await session.send("Page.captureScreenshot", {format:"png"});
     fs.writeFileSync(screenshotPath,Buffer.from(shot.data,"base64"));
   }
-  browser.close();
+  session.close();
   console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, and WebGL recovery");
 }
 
@@ -499,8 +400,6 @@ main().catch(error => {
   console.error(error.stack || error);
   process.exitCode = 1;
 }).finally(async () => {
-  await Promise.all([stop(chrome), stop(server)]);
-  // Chrome can finish a profile-file write just after its process exits.
-  fs.rmSync(profile, { recursive:true, force:true, maxRetries:3, retryDelay:100 });
+  await session?.dispose();
   fs.rmSync(fixture, { recursive:true, force:true, maxRetries:3, retryDelay:100 });
 });

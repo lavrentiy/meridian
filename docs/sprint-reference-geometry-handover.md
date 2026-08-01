@@ -33,6 +33,17 @@ plane residual 2.9e-14 mm. The run was numeric, on software WebGL2, and MR-only;
 modality breadth, per-GPU rows, near-parallel suppression against real data, and
 the work-package-6 visual tuning remain open.
 
+Update — 2026-08-01: modality breadth is now covered by
+`tests/modality-breadth.browser-test.js` (`npm run test:modality`), also recorded
+in `docs/golden-path-checklist.md`. Four lossless transfer syntaxes decode
+bit-identically to the uncompressed reference, RGB and YBR_FULL_422 objects keep
+real chroma in an opaque RGBA volume, a multiframe object expands to its frames,
+five invalid inputs are refused without disturbing the active study, and
+whole-study preflight is exercised against real series geometry. The suite skips
+when the locally held study set is absent. Still open: no CT study, no
+near-limit large study, per-GPU rows, near-parallel suppression against real
+data, and the work-package-6 visual tuning.
+
 ## Starting state
 
 - Branch: `agent/advanced-volume`.
@@ -192,15 +203,19 @@ Before starting implementation:
 
 ```bash
 git status --short --branch
-npm run test:browser
+npm test
 ```
 
 Before handing the sprint onward:
 
 ```bash
-npm run test:browser
+npm test
 git diff --check
 ```
+
+`npm test` runs the synthetic suite and the modality suite. The modality suite
+skips unless the locally held, Git-ignored study set is present under
+`testdata/`; a skip is not a pass for the study-set rows.
 
 Update `CHANGELOG.md` with every implementation change and keep this handover
 accurate if the geometry contract or scope changes.

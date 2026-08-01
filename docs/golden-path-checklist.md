@@ -125,3 +125,66 @@ and the following remain open:
   final visual tuning in work package 6 is untouched.
 - **Real GPU.** SwiftShader software WebGL2 was used, not a hardware driver, so
   the compatibility matrix's per-GPU rows remain unrecorded.
+
+## Modality breadth — 2026-08-01
+
+`npm run test:modality` (`tests/modality-breadth.browser-test.js`) drives real
+DICOM objects through the real file input and the real application entrypoint,
+and asserts decoded pixel values rather than judging output by eye. The study
+set is held locally, is Git-ignored, and is never committed; the suite skips
+with an explicit message on a checkout that does not have it.
+
+| Field | Run record |
+| --- | --- |
+| Date / operator | 2026-08-01 / Laurent Vandenaweele |
+| Browser / OS / GPU | Chrome headless, Ubuntu 26.04 LTS (Linux 7.0.0-28), SwiftShader software WebGL2 |
+| Fixture provenance | Locally held, de-identification-reviewed objects outside the repository. Only dimensions, checksums, counts, and outcomes are recorded. |
+| Deviations | None. |
+
+Measured results:
+
+- **Compressed.** One 17-slice series re-encoded as JPEG Lossless SV1
+  (1.2.840.10008.1.2.4.70), JPEG-LS lossless (…4.80), JPEG 2000 lossless
+  (…4.90), and RLE lossless (…1.2.5). All four decode bit-identically to the
+  uncompressed reference: same 608x800x17 dimensions, same value range, and an
+  identical FNV-1a checksum over the whole decoded volume. Each series also
+  reports its actual transfer syntax rather than the reference's.
+- **Color.** An 8-frame RGB object and a YBR_FULL_422 still both produce an
+  opaque RGBA volume alongside the luminance volume, retain real chroma
+  (10.7% of pixels are non-grey, so neither is being decoded as if it were
+  monochrome), and disable ROI statistics.
+- **Multiframe.** A single multiframe object expands to its 17 frames as one
+  series with derived 4.4 mm through-plane spacing, not a one-slice volume.
+- **Invalid input, applied over an already loaded study.** A non-DICOM text
+  file, a truncated object, an object with scrambled bytes, an object relabelled
+  to an unsupported transfer syntax, and the DICOMDIR record are each refused
+  with an actionable status message. In all five cases the load job is released,
+  the active volume, series inventory, and viewer route are untouched, and the
+  unsupported-syntax refusal names the transfer syntax specifically.
+- **Preflight.** The five lossless re-encodings imported together as separate
+  series estimate 282.6 MB against a 1536 MB device limit (78.9 MB decoded
+  voxels, 157.7 MB rendering proxies). The same real series geometry is refused
+  before decoding when the input size is raised to the limit.
+- No WebGL errors after the pass.
+
+- [x] Compressed: one file per claimed decoder family, asserted against the
+  uncompressed original.
+- [x] Color: RGB and YBR_FULL_422 image objects.
+- [x] Invalid: non-DICOM, DICOMDIR, corrupt bytes, truncated, and unsupported
+  encoding.
+
+### What this run does not cover
+
+- **CT.** The locally held set is MR only. The study-set table's CT row —
+  axial stack with calibration, anisotropic spacing, and multiple VOI windows —
+  is still unsatisfied, so Hounsfield calibration and VOI presets remain proven
+  only by the synthetic fixture.
+- **Large.** No real study near the documented decoded-memory or GPU-proxy
+  limit was available. The refusal path was exercised by raising the input size
+  against real series geometry, not by importing a genuinely large study.
+- **Deliberately unsupported syntax as authored.** The unsupported-syntax case
+  is a locally relabelled object, not an object actually encoded in an
+  unsupported syntax; it proves the refusal, not the decoder's behavior on real
+  such data.
+- **Real GPU and human visual judgement.** Unchanged from the reference-geometry
+  run above: software WebGL2, numeric assertions only.
