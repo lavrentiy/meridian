@@ -21,6 +21,12 @@ graphics policy can disable WebGL2; in that case Meridian leaves 2D MPR active
 and marks the 3D view unavailable. Mobile browsers and Android packaging remain
 roadmap work, not part of this desktop support baseline.
 
+Annotation JSON is bound to the DICOM Study Instance UID and Series Instance UID
+from which it was exported. Import rejects a different series, unsupported schema
+versions, unexpected fields, and coordinates outside the active volume. Meridian
+also leaves IndexedDB untouched when storage cannot be opened; use JSON export for
+a portable backup before clearing browser data.
+
 ## Import contract
 
 Meridian accepts individual DICOM image files, browser-selected folders, and

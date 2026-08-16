@@ -359,15 +359,19 @@ async function main(){
   if (!recovered.recovered) console.error("Context recovery diagnostics:", recovered);
   assert.equal(recovered.recovered, true, "WebGL context restoration should rebuild the renderer");
   const annotationFlow = await evaluate(`(async () => {
+    await resetAnnotationDB();
+    await openAnnotationDB();
     views.XY.ruler = { x0:5, y0:5, x1:15, y1:15 };
     views.XY.roi = { x0:8, y0:8, x1:18, y1:18, at:4 };
     persistAnnotations();
+    await flushPendingAnnotationWrite();
     const snap1 = annotationSnapshot();
     const payload = {
       application: "Meridian",
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
       seriesKey: ANNOTATIONS.key,
+      dimensions: [S.nx, S.ny, S.nz],
       annotations: snap1
     };
     await clearAnnotations();
@@ -375,13 +379,104 @@ async function main(){
     const file = new File([JSON.stringify(payload)], "test-annotations.json", { type:"application/json" });
     await importAnnotationsFile(file);
     const restoredSnap = annotationSnapshot();
+
+    const stableSnapshot = JSON.stringify(restoredSnap);
+    const rejected = {};
+    const tryImport = async (name, override) => {
+      const bad = structuredClone(payload);
+      override(bad);
+      await importAnnotationsFile(new File([JSON.stringify(bad)], name, { type:"application/json" }));
+      return {
+        status:$("annotationNotice").textContent,
+        visible:$("annotationNotice").classList.contains("show") && $("annotationNotice").getAttribute("role") === "status",
+        unchanged:JSON.stringify(annotationSnapshot()) === stableSnapshot
+      };
+    };
+    rejected.schema = await tryImport("wrong-schema.json", p => { p.schemaVersion = 99; });
+    rejected.series = await tryImport("wrong-series.json", p => { p.seriesKey = "another-study/another-series"; });
+    rejected.bounds = await tryImport("bad-bounds.json", p => { p.annotations.XY.ruler.x1 = views.XY.c.width; });
+    rejected.field = await tryImport("unknown-field.json", p => { p.annotations.XY.note = "not in schema"; });
+
+    views.XY.ruler = { x0:1, y0:1, x1:2, y1:2 };
+    persistAnnotations();
+    const replacement = structuredClone(payload);
+    replacement.annotations.XY.ruler = { x0:20, y0:20, x1:24, y1:24 };
+    await importAnnotationsFile(new File([JSON.stringify(replacement)], "replacement.json", { type:"application/json" }));
+    await new Promise(resolve => setTimeout(resolve, 180));
+    const committed = await annotationRecord(ANNOTATIONS.key);
+
+    await resetAnnotationDB();
+    const newer = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("series")) req.result.createObjectStore("series", { keyPath:"key" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = newer.transaction("series", "readwrite");
+      tx.objectStore("series").put({ key:"sentinel", version:2, annotations:{} });
+      tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+    });
+    newer.close();
+    let newerVersionRejected = false;
+    try { await openAnnotationDB(); } catch (error) { newerVersionRejected = error?.name === "VersionError"; }
+    const preserved = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, 2);
+      req.onsuccess = () => {
+        const db = req.result, tx = db.transaction("series", "readonly"), get = tx.objectStore("series").get("sentinel");
+        get.onsuccess = () => { const found = !!get.result; db.close(); resolve(found); };
+        get.onerror = () => { db.close(); reject(get.error); };
+      };
+      req.onerror = () => reject(req.error);
+    });
+    // A reset blocked by another connection must not report failure while the
+    // delete still lands. Hold a second connection open, confirm the reset is
+    // still pending, then release it and confirm the reset resolves.
+    await resetAnnotationDB();
+    const blocker = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, ANNOTATION_SCHEMA_VERSION);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("series")) req.result.createObjectStore("series", { keyPath:"key" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    let blockedOutcome = "pending";
+    const blockedReset = resetAnnotationDB().then(() => { blockedOutcome = "resolved"; }, () => { blockedOutcome = "rejected"; });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const blockedStayedPending = blockedOutcome === "pending";
+    blocker.close();
+    await blockedReset;
+    const blockedResolvedAfterRelease = blockedOutcome === "resolved";
+
     await resetAnnotationDB();
     const dbOk = await openAnnotationDB().then(() => true).catch(() => false);
-    return { snap1HasRuler:!!snap1.XY?.ruler, emptyIsCleared:!emptySnap.XY?.ruler, restoredHasRuler:!!restoredSnap.XY?.ruler, dbOk };
+    return {
+      snap1HasRuler:!!snap1.XY?.ruler,
+      emptyIsCleared:!emptySnap.XY?.ruler,
+      restoredHasRuler:!!restoredSnap.XY?.ruler,
+      rejectsInvalid:Object.values(rejected).every(r => r.status.startsWith("Import annotations failed:") && r.visible && r.unchanged),
+      staleWriteDidNotWin:committed?.annotations?.XY?.ruler?.x0 === 20,
+      newerVersionRejected,
+      newerDataPreserved:preserved,
+      blockedStayedPending,
+      blockedResolvedAfterRelease,
+      dbOk
+    };
   })()`, true);
   assert.equal(annotationFlow.snap1HasRuler, true, "annotation snapshot should capture active ruler");
   assert.equal(annotationFlow.emptyIsCleared, true, "clearAnnotations should clear views");
   assert.equal(annotationFlow.restoredHasRuler, true, "importAnnotationsFile should restore rulers");
+  assert.equal(annotationFlow.rejectsInvalid, true, "annotation import should reject incompatible or malformed geometry without changing the view");
+  assert.equal(annotationFlow.staleWriteDidNotWin, true, "a pending debounced write must not overwrite an imported annotation");
+  assert.equal(annotationFlow.newerVersionRejected, true, "an older app should fail closed on a newer annotation database");
+  assert.equal(annotationFlow.newerDataPreserved, true, "a database-open error must not delete existing annotations");
+  assert.equal(annotationFlow.blockedStayedPending, true,
+    "a reset blocked by another connection must keep waiting, not report a failure the delete then contradicts");
+  assert.equal(annotationFlow.blockedResolvedAfterRelease, true,
+    "a blocked reset should resolve once the other connection closes");
   assert.equal(annotationFlow.dbOk, true, "resetAnnotationDB should recreate clean IndexedDB store");
 
   const screenshotPath=process.argv[2];

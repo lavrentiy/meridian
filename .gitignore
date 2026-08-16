@@ -23,3 +23,24 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+
+# ─── Local secrets / environment ──────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ─── Private planning material ────────────────────────────────────────
+# Scratch planning directories only. ROADMAP.md and docs/*handover*.md are
+# tracked on purpose and linked from the README and CHANGELOG — do not add
+# rules here that match them, or new sprint docs vanish from `git add`.
+/planning/
+/sprints/
+/handover/
+
+# ─── Generated output / test artifacts ─────────────────────────────────
+node_modules/
+coverage/
+dist/
+*.log
