@@ -2,7 +2,7 @@
 project: "meridian"
 status: active
 current_sprint: "Reference Geometry & Viewer Overlay Hardening"
-last_updated: "2026-08-01"
+last_updated: "2026-08-16"
 manager: "AGY-Orchestrator"
 active_locks: []
 ---
@@ -54,6 +54,9 @@ objects retain chroma in an opaque RGBA volume, a multiframe object expands to
 its frames, and five invalid inputs are refused with the active study intact.
 Results and limits are in
 [`docs/golden-path-checklist.md`](docs/golden-path-checklist.md).
+
+Session state, open items, and rejected approaches as of 2026-08-16 are in
+[`docs/session-handover-2026-08-16.md`](docs/session-handover-2026-08-16.md).
 
 Three items remain before the wider release gate: no CT study and no near-limit
 large study are available locally, the runs used software WebGL2 so per-GPU
