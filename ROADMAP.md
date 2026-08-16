@@ -140,7 +140,7 @@ companion-series rendering and deferred decoding/eviction for inactive series.
 Completed in the repository:
 
 - Versioned schema (v1) for annotation storage in browser IndexedDB.
-- Graceful corruption recovery and database reset (`resetAnnotationDB`) for IndexedDB open errors or schema mismatches.
+- Non-destructive handling of IndexedDB open errors and schema mismatches: storage failures never delete existing annotations. `resetAnnotationDB` is an explicit maintenance hook, not an error path.
 - Portable JSON annotation export (`exportAnnotations`) and import (`importAnnotationsFile`) to move ruler measurements and ROI statistics between devices or sessions.
 - Real-entrypoint test coverage for annotation snapshot, clearing, export/import file parsing, and IndexedDB reset recovery in `tests/volume-renderer.browser-test.js`.
 
