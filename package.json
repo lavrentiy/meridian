@@ -2,8 +2,9 @@
   "name": "meridian",
   "private": true,
   "scripts": {
-    "test": "npm run test:browser && npm run test:modality",
+    "test": "npm run test:browser && npm run test:geometry && npm run test:modality",
     "test:browser": "node tests/volume-renderer.browser-test.js",
+    "test:geometry": "node tests/gantry-tilt.browser-test.js",
     "test:modality": "node tests/modality-breadth.browser-test.js"
   }
 }

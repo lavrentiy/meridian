@@ -209,10 +209,13 @@ function buildCPR(){
   const U = [], V = [];
   let u = v3unit(v3sub(ref, v3scale(T[0], v3dot(ref, T[0]))));
   if (patDir(u)[0] < 0) u = v3scale(u, -1);
+  let vSign = null; // decided once at s=0 (patient-posterior positive) and held for the whole curve —
+                     // u is parallel-transported continuously, so cross(T,u) can't change sense mid-column.
   for (let s = 0; s < ns; s++){
     u = v3unit(v3sub(u, v3scale(T[s], v3dot(u, T[s]))));
     let v = v3cross(T[s], u);
-    if (patDir(v)[1] < 0) v = v3scale(v, -1);
+    if (vSign === null) vSign = patDir(v)[1] < 0 ? -1 : 1;
+    v = v3scale(v, vSign);
     U.push(u); V.push(v);
   }
   const R = 45, nu = 2*R + 1, nv = 2*R + 1;

@@ -20,6 +20,30 @@ section only when cutting a release.
 
 ### Added
 
+- Added a non-uniform slice-spacing warning (2026-08-22): gaps deviating more
+  than 10% from their slab's median raise an orange `≠ SPACING` badge with the
+  measured range, and duplicate-position stacks that force the 1 mm spacing
+  fallback are badged instead of silent. Multi-slab boundary jumps are excluded
+  so disc-angled series do not false-positive.
+- Added multi-echo series splitting (2026-08-22): echoes sharing one
+  SeriesInstanceUID (Echo Numbers, Echo Time fallback) now become separate
+  series with correct slice counts and spacing, echo-labelled descriptions and
+  tabs, and separate annotation records. Single-echo series keep their exact
+  previous naming and annotation keys. The geometry regression covers
+  missing-slice, dual-echo, and untagged duplicate-position fixtures.
+- Added tilted-gantry detection (2026-08-22): a stack whose slice origins drift
+  in-plane despite a single shared orientation now uses per-slice geometry
+  instead of a silently sheared rigid grid, shows a `SHEARED STACK` badge with
+  the measured drift, and disables the straightened-spine reformat (non-rigid
+  geometry). New `test:geometry` browser regression covers a synthetic
+  gantry-tilted fixture and an undrifted control.
+- Added a VOI conformance check to the browser regression: `lut()` is asserted
+  against the DICOM PS3.3 C.11.2.1.2 linear formula, including the narrow
+  CT stroke window.
+- Added a full math review of geometry, reformats, windowing, CPR, and the
+  raycaster in `docs/math-review-2026-08-22.md`, with ranked findings and
+  proposed advancements.
+
 - Added portable JSON annotation export (`exportAnnotations`) and file import
   (`importAnnotationsFile`) for moving ruler measurements and ROI statistics
   between workstations or browser sessions.
@@ -78,6 +102,22 @@ section only when cutting a release.
 
 ### Fixed
 
+- The downsampled 3D rendering proxy now box-averages each source region
+  instead of nearest-voxel decimation, so thin bright structures no longer
+  alias or vanish when a volume exceeds the texture budget (2026-08-22).
+- The 3D shader now samples the same 256-entry colormap tables as 2D MPR
+  (byte-identical, asserted in the browser regression), replacing its own
+  coarser viridis/turbo approximations (2026-08-22).
+- Display windowing now follows the exact DICOM linear VOI function
+  (`ww-1` slope, `wc-0.5` center) in the MPR LUT, acquired-series cells, and
+  the 3D window normalization; narrow windows (e.g. CT stroke, W 8) previously
+  deviated by up to ~27 gray levels mid-ramp (2026-08-22).
+- Straightened-spine cross frames now fix the anterior–posterior sign once at
+  the top of the curve instead of per station, preventing a mid-column mirror
+  flip on strongly curved centerlines (2026-08-22).
+- The 3D raycaster guards against NaN box intersections on exactly
+  axis-parallel rays, and the depth-cued MIP includes the ray jitter offset in
+  its depth estimate (2026-08-22).
 - Stopped an annotation-storage reset from reporting failure while still
   deleting the database. A `blocked` event is transient — the delete request
   stays pending and completes once the other connection closes — so it is now

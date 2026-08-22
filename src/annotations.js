@@ -26,7 +26,12 @@ function annotationKey(entry = S.seriesList[S.curIdx]){
   const d = first?.ds;
   const study = d?.string("x0020000d") || "study-unknown";
   const series = d?.string("x0020000e") || (first?.name ? `series-${first.name}` : "series-unknown");
-  return `${study}/${series}`;
+  // A multi-echo acquisition splits into several series entries under ONE
+  // SeriesInstanceUID (see echoOf in app-shell.js). Without the echo
+  // discriminator they would share one annotation record and overwrite each
+  // other. Entries that were not split carry no echoKey, so their keys — and any
+  // record already stored under them — are unchanged.
+  return `${study}/${series}${entry?.echoSplit ? `/${entry.echoKey}` : ""}`;
 }
 
 /* Bumping the epoch invalidates any open still in flight. Without it, a request

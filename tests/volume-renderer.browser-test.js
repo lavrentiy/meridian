@@ -479,6 +479,76 @@ async function main(){
     "a blocked reset should resolve once the other connection closes");
   assert.equal(annotationFlow.dbOk, true, "resetAnnotationDB should recreate clean IndexedDB store");
 
+  // VOI conformance (DICOM PS3.3 C.11.2.1.2 linear VOI LUT) — math review finding A4.
+  // Exercises the real lut() against the spec formula directly, incl. the shipped
+  // CT stroke preset (ww=8) where the pre-fix ramp was off by ~27 gray levels.
+  const voiConformance = await evaluate(`(() => {
+    const cases = [
+      {x:34, wc:32, ww:8},       // shipped CT stroke preset, mid-ramp (math review A4: 191 vs 219)
+      {x:24, wc:32, ww:8},       // same narrow ramp, low tail
+      {x:40, wc:32, ww:8},       // same narrow ramp, high tail
+      {x:-1000, wc:50, ww:4000}, // wide window, low tail
+      {x:1200, wc:50, ww:4000}   // wide window, high tail
+    ];
+    const prior = { slope:S.slope, intercept:S.intercept, wc:S.wc, ww:S.ww, invert:S.invert };
+    S.slope = 1; S.intercept = 0; S.invert = false;
+    const out = cases.map(({x, wc, ww}) => {
+      S.wc = wc; S.ww = ww;
+      const g = lut()(x);
+      const expected = Math.max(0, Math.min(255, ((x - (wc - 0.5)) / (ww - 1) + 0.5) * 255));
+      return { x, wc, ww, g, expected, diff:Math.abs(g - expected) };
+    });
+    Object.assign(S, prior);
+    return out;
+  })()`);
+  for (const c of voiConformance) assert(c.diff <= 1,
+    `lut() should match the DICOM linear VOI ramp within 1 gray level at x=${c.x} wc=${c.wc} ww=${c.ww} (got ${c.g}, expected ${c.expected})`);
+
+  // 2D/3D colormap parity (math review A7): the shader must sample the exact same
+  // 256-entry CPU tables mpr-views.js uses for 2D MPR (COLOR_TABLES), not a duplicated
+  // in-shader fit, so INFERNO/VIRIDIS/TURBO agree pixel-for-pixel between the two views.
+  const cmapParity = await evaluate(`(() => {
+    const bytes = R3.diagnostics().cmapTexture; // actual bytes uploaded to u_cmapTex
+    const tSamples = [0, 1, 17, 64, 128, 191, 254, 255];
+    const out = [];
+    for (let c = 1; c < COLOR_TABLES.length; c++){
+      const table = COLOR_TABLES[c];
+      for (const t of tSamples){
+        const texOff = (c*256+t)*4, tabOff = t*3;
+        out.push({
+          cmap: c, t,
+          tex: [bytes[texOff], bytes[texOff+1], bytes[texOff+2]],
+          table: [table[tabOff], table[tabOff+1], table[tabOff+2]]
+        });
+      }
+    }
+    return out;
+  })()`);
+  for (const s of cmapParity) assert.deepEqual(s.tex, s.table,
+    `3D colormap texture should be byte-identical to 2D COLOR_TABLES[${s.cmap}] at t=${s.t} (got ${JSON.stringify(s.tex)}, expected ${JSON.stringify(s.table)})`);
+
+  // Proxy box filter (math review A6): the ds>1 downsampling path is never taken by
+  // this small fixture (diagnostics.downsample === 1 is asserted above), so exercise
+  // the extracted volumeProxyBoxAvg directly — interior box, edge-clamped partial
+  // boxes, and the ds=1 identity — on a 3×3×3 ramp volume where every mean is exact.
+  const boxAvg = await evaluate(`(() => {
+    const nx = 3, ny = 3, nz = 3, vol = new Int16Array(27);
+    for (let i = 0; i < 27; i++) vol[i] = i;            // vol[x + 3y + 9z] = x + 3y + 9z
+    const mean = ids => ids.reduce((a, b) => a + b, 0) / ids.length;
+    return [
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 0, 0, 0),   // full 2×2×2 interior box
+        expected: mean([0,1,3,4,9,10,12,13]) },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 1, 0, 0),   // clamped in x: 1×2×2
+        expected: mean([2,5,11,14]) },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 1, 1, 1),   // corner: single voxel 26
+        expected: 26 },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 1, 2, 1, 0),   // ds=1 identity
+        expected: vol[2 + 3*1 + 9*0] }
+    ];
+  })()`);
+  for (const c of boxAvg) assert.equal(c.got, c.expected,
+    `volumeProxyBoxAvg should box-average with edge clamping (got ${c.got}, expected ${c.expected})`);
+
   const screenshotPath=process.argv[2];
   if (screenshotPath){
     await evaluate('toggleVolumeMax(true);set3DToolsOpen(true);toggleCropPanel(true)');
@@ -488,7 +558,7 @@ async function main(){
     fs.writeFileSync(screenshotPath,Buffer.from(shot.data,"base64"));
   }
   session.close();
-  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, and WebGL recovery");
+  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, WebGL recovery, VOI conformance, 2D/3D colormap parity, and proxy box filtering");
 }
 
 main().catch(error => {

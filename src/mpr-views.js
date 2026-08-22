@@ -247,7 +247,7 @@ const VIRIDIS = rampTable(["#440154","#3b528b","#21918c","#5ec962","#fde725"]);
 const TURBO = rampTable(["#30123b","#466be3","#28bceb","#32f298","#a4fc3c","#f9ba38","#e85b1b","#7a0403"]);
 const COLOR_TABLES = [null,INFERNO,VIRIDIS,TURBO];
 function lut(){
-  const lo = S.wc - S.ww/2, inv = 255/S.ww;
+  const { lo, inv } = voiRamp(S.wc, S.ww);
   return raw => {
     let g = ((raw*S.slope + S.intercept) - lo) * inv;
     g = g < 0 ? 0 : g > 255 ? 255 : g;
