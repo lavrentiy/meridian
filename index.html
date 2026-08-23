@@ -511,7 +511,7 @@
   <div id="grid" hidden>
     <div id="viewerBlank">
       <div class="empty-state" style="border:0;min-height:0">
-        <div><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="4" y="4" width="32" height="32" rx="5"/><path d="M20 9v22M9 20h22"/><circle cx="20" cy="20" r="3"/></svg><h3>No study in the viewer</h3><p>Open a local DICOM folder to begin. Nothing leaves this device.</p><button class="primary open-folder">Choose study folder</button></div>
+        <div><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="4" y="4" width="32" height="32" rx="5"/><path d="M20 9v22M9 20h22"/><circle cx="20" cy="20" r="3"/></svg><h3>No study in the viewer</h3><p>Open a local DICOM folder to begin. Nothing leaves this device.</p><button class="primary open-folder">Choose study folder</button> <button class="open-demo" title="Generates a small synthetic CT phantom in this tab and loads it through the normal import pipeline — not patient data">Load demo study</button><p style="margin:12px 0 0;font-size:12px">No DICOM files handy? The demo button loads a synthetic phantom, not patient data.</p></div>
       </div>
     </div>
     <div id="spineHint" hidden></div>
@@ -757,6 +757,8 @@ const S = {
   vol:null, nx:0, ny:0, nz:0, sx:1, sy:1, sz:1,
   slope:1, intercept:0, minV:0, maxV:1,
   wc:0, ww:1, storedWC:null, storedWW:null,
+  padValue:null, padLimit:null, // Pixel Padding Value / Range Limit — excluded from the auto window
+  sliceShear:0, gapWarn:null,   // non-rigid / non-uniform acquisition geometry, set by decodeVolume
   ix:0, iy:0, iz:0, invert:false,
   rotK:null, rotAng:0, // single-axis oblique: rotated view + angle (rad); null = orthogonal
   labels:{XY:"AXIAL", XZ:"CORONAL", YZ:"SAGITTAL"},
@@ -794,6 +796,7 @@ const SUPPORTED_TS = new Set([...UNCOMPRESSED, TS.RLE, TS.JPB,
 </script>
 <script src="src/annotations.js"></script>
 <script src="src/app-shell.js"></script>
+<script src="src/demo-study.js"></script>
 <script src="src/windowing.js"></script>
 <script src="src/mpr-views.js"></script>
 <script src="src/oblique-mpr.js"></script>
@@ -823,6 +826,14 @@ function renderInfo(){
     : "";
   const nfiles = new Set(entry.slices.map(s => s.ds)).size;
   const shortTS = ts => (TS_NAME[ts] || ts).replace(" Little Endian", " LE").replace(" Big Endian", " BE");
+  // The through-plane step shown above is ONE assumed value for the whole
+  // stack (the median gap). When S.gapWarn is set that assumption papers
+  // over a real spread — show the measured range instead of implying a grid
+  // the acquisition doesn't have (docs/math-review-2026-08-22.md A2).
+  const gw = S.gapWarn;
+  const gapRangeNote = !gw ? "" : gw.duplicated
+    ? `no spacing measurable — slices share positions; ${gw.assumed.toFixed(2)} mm assumed for the whole stack`
+    : `${gw.min.toFixed(2)}–${gw.max.toFixed(2)} mm measured; volume built on one assumed step of ${gw.assumed.toFixed(2)} mm`;
   p.innerHTML =
     sec("PATIENT",
       row("name", g("x00100010").replace(/\^/g, " ")) + row("id", g("x00100020")) +
@@ -852,6 +863,7 @@ function renderInfo(){
       row("thickness", thick ? thick.toFixed(2) + " mm" : "") +
       row("spacing tag", spTag ? spTag.toFixed(2) + " mm" : "") +
       row("step measured", S.nz > 1 ? S.sz.toFixed(2) + " mm" + gapNote : "") +
+      row("gap range", gapRangeNote) +
       row("obliquity", tmax < 1 ? "square (<1°)"
         : S.slabSegs.length > 1 ? `∠${fmtDeg(tmin)}–${fmtDeg(tmax)} · ${S.slabSegs.length} slabs` : `∠${fmtDeg(tmax)}`) +
       row("current", `<span id="infoLive"></span>`))

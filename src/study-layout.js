@@ -228,6 +228,13 @@ async function buildStudyCells(){
     const tmax = Math.max(...V.sliceTilt), tmin = Math.min(...V.sliceTilt);
     const multi = V.slabSegs.length > 1;
     const angBadge = tmax < 1 ? "" : multi ? `<em class="obl">∠${fmtDeg(tmin)}–${fmtDeg(tmax)}</em>` : oblBadge(tmax);
+    // A sheared single-slab series (constant IOP, IPP drifting in-plane — the
+    // tilted-gantry case) carries slabSegs.length === 1 and no useful tilt
+    // angle, so angBadge above misses it entirely. Give it its own indicator
+    // so the per-cell view says the same thing the study-level badge does.
+    const shearBadge = V.sliceShear > 0
+      ? `<em class="obl" title="slice origins drift up to ${V.sliceShear.toFixed(2)} mm in-plane across this series — no single rigid grid describes it">⇗ ${V.sliceShear.toFixed(1)} mm</em>`
+      : "";
     // The echoes of one dual-echo series share a series number AND a contrast
     // token, so the tag cannot separate them — the echo label is what does.
     const contrast = it => {
@@ -244,7 +251,7 @@ async function buildStudyCells(){
       : `${variants[0].entry.tag} · ${esc(variants[0].entry.desc)} · ${V.labels.XY}`;
     cell.innerHTML = `
       <canvas class="slice"></canvas>
-      <div class="tag">${tiltChip(tmax)}<span class="lbl">${label}</span>${angBadge}<em class="raw">ACQUIRED</em></div>
+      <div class="tag">${tiltChip(tmax)}<span class="lbl">${label}</span>${angBadge}${shearBadge}<em class="raw">ACQUIRED</em></div>
       ${variants.length > 1 ? `<div class="tabs">${variants.map((it,i) =>
         `<button data-i="${i}"${i ? "" : ' class="active"'} aria-pressed="${String(!i)}" title="${it.entry.tag} · ${esc(it.entry.desc)}">${tabLabel(it,i)}</button>`).join("")}</div>` : ""}
       <button class="pin" aria-label="Make this the primary view" aria-pressed="false" title="Make this the primary view — max height"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 5h7v7M15 5 8 12"/></svg><span class="touch-label">Main</span></button>

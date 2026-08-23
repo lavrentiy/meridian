@@ -20,6 +20,18 @@ section only when cutting a release.
 
 ### Added
 
+- Added a synthetic demo study (2026-08-23): both empty states offer **Load
+  demo study**, which generates a small CT phantom (axial 96×96×80 and
+  sagittal 80×80×64, rigid geometry, HU-calibrated) in the browser and imports
+  it through the normal file pipeline. It is labelled synthetic throughout
+  (`PHANTOM^SYNTHETIC`, "not patient data") and is not medical data. Covered by
+  a new `test:onboarding` regression.
+- Added the measured gap range to the info panel's slicing section when slice
+  spacing is non-uniform, stating the single assumed step the volume is built
+  on (2026-08-23).
+- Added a per-cell shear badge in the acquired-series grid, so a sheared
+  single-slab series is flagged on its own cell and not only in the study
+  metadata bar (2026-08-23).
 - Added a non-uniform slice-spacing warning (2026-08-22): gaps deviating more
   than 10% from their slab's median raise an orange `≠ SPACING` badge with the
   measured range, and duplicate-position stacks that force the 1 mm spacing
@@ -102,6 +114,10 @@ section only when cutting a release.
 
 ### Fixed
 
+- The automatic window now excludes Pixel Padding Value (and Pixel Padding
+  Range Limit) voxels and uses symmetric 0.5/99.5 percentiles, so studies that
+  pad outside the reconstruction circle no longer open with a window several
+  times too wide (2026-08-23).
 - The downsampled 3D rendering proxy now box-averages each source region
   instead of nearest-voxel decimation, so thin bright structures no longer
   alias or vanish when a volume exceeds the texture budget (2026-08-22).
