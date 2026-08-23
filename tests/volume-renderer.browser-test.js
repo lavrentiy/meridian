@@ -25,6 +25,10 @@ function us(tag, value){
   const bytes = Buffer.alloc(2); bytes.writeUInt16LE(value); return explicit(tag, "US", bytes);
 }
 
+function ss(tag, value){
+  const bytes = Buffer.alloc(2); bytes.writeInt16LE(value); return explicit(tag, "SS", bytes);
+}
+
 function writeFixtureSeries(){
   const uid = "1.2.826.0.1.3680043.10.5432.20260723.1";
   const metaBody = Buffer.concat([
@@ -57,6 +61,10 @@ function writeFixtureSeries(){
       us(0x00280002, 1), explicit(0x00280004, "CS", "MONOCHROME2"),
       us(0x00280010, 32), us(0x00280011, 32), explicit(0x00280030, "DS", "0.8\\0.8"),
       us(0x00280100, 16), us(0x00280101, 16), us(0x00280102, 15), us(0x00280103, 1),
+      // Pixel Padding Value, VR SS because Pixel Representation is signed. -900 is
+      // the fixture's "outside the reconstruction circle" constant, so the imported
+      // volume exercises the real decode-side padding read end to end.
+      ss(0x00280120, -900),
       explicit(0x00281052, "DS", "0"), explicit(0x00281053, "DS", "1"),
       explicit(0x7fe00010, "OW", pixels)
     ]);
@@ -81,7 +89,8 @@ async function main(){
     const poll = () => {
       if (S.vol && S.nx === 32 && S.ny === 32 && S.nz === 8) return resolve({
         loaded:true, page:APP.page, grid:!$("grid").hidden, rail:!$("rail").hidden,
-        series:S.seriesList.length, status:$("status").textContent, renderer:!!R3
+        series:S.seriesList.length, status:$("status").textContent, renderer:!!R3,
+        padValue:S.padValue, padLimit:S.padLimit, wc:S.wc, ww:S.ww
       });
       if (performance.now() - started > 5000) return resolve({loaded:false,status:$("status").textContent});
       setTimeout(poll, 50);
@@ -94,6 +103,13 @@ async function main(){
   assert.equal(imported.rail, true);
   assert.equal(imported.series, 1);
   assert.equal(imported.renderer, true, "imported series should initialize the real 3D renderer");
+  // Decode-side padding read (math review B1): the SS-encoded Pixel Padding Value
+  // reaches the volume, and the auto window it produces sits entirely inside the
+  // fixture's tissue values (50..700) instead of reaching down to the -900 padding.
+  assert.equal(imported.padValue, -900, "signed Pixel Padding Value should be decoded into the volume");
+  assert.equal(imported.padLimit, null, "a series without Pixel Padding Range Limit should report none");
+  assert(imported.wc - imported.ww/2 >= 50 && imported.wc + imported.ww/2 <= 700,
+    `auto window should exclude padded background on a real import (got wc=${imported.wc} ww=${imported.ww})`);
 
   const preflight = await evaluate(`(() => {
     const normal = studyMemoryPreflight(new Map([["fixture", S.seriesList[0].slices]]), 0, 4);
@@ -549,6 +565,69 @@ async function main(){
   for (const c of boxAvg) assert.equal(c.got, c.expected,
     `volumeProxyBoxAvg should box-average with edge clamping (got ${c.got}, expected ${c.expected})`);
 
+  // Auto-window robustness (math review B1): Pixel Padding Value must not own the
+  // low tail, and the percentiles are symmetric 0.5/99.5. Exercises the real
+  // autoWindowOf on synthetic volumes; the pre-fix 2/99-over-everything window is
+  // recomputed inline so "padding no longer widens the window" is load-bearing
+  // rather than a restatement of whatever the current code happens to return.
+  const autoWindowing = await evaluate(`(() => {
+    const percentiles = (vol, plo, phi) => {         // reference: no padding exclusion, slope 1 / intercept 0
+      const step = Math.max(1, (vol.length/200000)|0), s = [];
+      for (let i = 0; i < vol.length; i += step) s.push(vol[i]);
+      s.sort((a,b) => a-b);
+      const lo = s[(s.length*plo)|0], hi = s[(s.length*phi)|0];
+      return { wc:(lo+hi)/2, ww:Math.max(1, hi-lo) };
+    };
+    const naive = vol => percentiles(vol, 0.02, 0.99); // exactly the pre-fix autoWindowOf
+    // 40000 tissue voxels covering 0..399 exactly 100 times each, then the padding
+    // voxels. Both volumes stay under the 200k subsample cap, so every voxel is
+    // sampled and the padded/clean comparison is exact rather than approximate.
+    const build = pads => {
+      const vol = new Int16Array(40000 + pads.length);
+      for (let i = 0; i < 40000; i++) vol[i] = i % 400;
+      for (let i = 0; i < pads.length; i++) vol[40000 + i] = pads[i];
+      return vol;
+    };
+    const clean = build([]);
+    const single = build(Array.from({length:60000}, () => -2000));
+    const band = build(Array.from({length:60000}, (_, i) => -2100 + (i % 101)));
+    const V = (vol, extra) => Object.assign({ vol, slope:1, intercept:0 }, extra);
+    return {
+      clean: autoWindowOf(V(clean)),
+      cleanRef: percentiles(clean, 0.005, 0.995),
+      padded: autoWindowOf(V(single, {padValue:-2000})),
+      paddedNaive: naive(single),
+      // limit written high-then-low: the two tags bound a range in either order
+      band: autoWindowOf(V(band, {padValue:-2000, padLimit:-2100})),
+      bandNoLimit: autoWindowOf(V(band, {padValue:-2000})),
+      absent: autoWindowOf(V(single)),
+      absentRef: percentiles(single, 0.005, 0.995),
+      rescaled: autoWindowOf(V(single, {slope:2, intercept:-1024, padValue:-2000})),
+      constant: autoWindowOf(V(new Int16Array(1000).fill(7))),
+      allPadding: autoWindowOf(V(new Int16Array(1000).fill(-2000), {padValue:-2000}))
+    };
+  })()`);
+  assert.deepEqual(autoWindowing.clean, {wc:200, ww:396},
+    "0.5/99.5 percentiles of a 0..399 ramp should clip two levels off each end symmetrically");
+  assert.deepEqual(autoWindowing.clean, autoWindowing.cleanRef, "unpadded auto window should be the plain 0.5/99.5 percentile window");
+  assert.deepEqual(autoWindowing.padded, autoWindowing.clean,
+    "padding voxels must not move the auto window at all");
+  assert(autoWindowing.padded.ww * 5 < autoWindowing.paddedNaive.ww,
+    `padding exclusion should narrow the window dramatically vs the pre-fix 2/99 window (got ${autoWindowing.padded.ww} vs ${autoWindowing.paddedNaive.ww})`);
+  assert.deepEqual(autoWindowing.band, autoWindowing.clean,
+    "a padding range limit should exclude the whole padding band, in either tag order");
+  assert(autoWindowing.bandNoLimit.ww > autoWindowing.band.ww * 3,
+    `the range limit should be load-bearing: without it only the exact padding value is dropped (got ${autoWindowing.bandNoLimit.ww} vs ${autoWindowing.band.ww})`);
+  assert.deepEqual(autoWindowing.absent, autoWindowing.absentRef,
+    "without padding tags the window is the plain 0.5/99.5 percentile window over every sample");
+  assert(Number.isFinite(autoWindowing.absent.wc) && autoWindowing.absent.ww >= 1, "absent-padding window should be finite");
+  assert.deepEqual(autoWindowing.rescaled, {wc:-624, ww:792},
+    "the rescale slope/intercept should still be applied to both window bounds");
+  assert.deepEqual(autoWindowing.constant, {wc:7, ww:1},
+    "a constant-valued volume should give a finite centre and a floored width, not NaN");
+  assert(Number.isFinite(autoWindowing.allPadding.wc) && autoWindowing.allPadding.ww >= 1,
+    `an all-padding volume should fall back to the unfiltered sample, not NaN (got ${JSON.stringify(autoWindowing.allPadding)})`);
+
   const screenshotPath=process.argv[2];
   if (screenshotPath){
     await evaluate('toggleVolumeMax(true);set3DToolsOpen(true);toggleCropPanel(true)');
@@ -558,7 +637,7 @@ async function main(){
     fs.writeFileSync(screenshotPath,Buffer.from(shot.data,"base64"));
   }
   session.close();
-  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, WebGL recovery, VOI conformance, 2D/3D colormap parity, and proxy box filtering");
+  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, WebGL recovery, VOI conformance, 2D/3D colormap parity, proxy box filtering, and padding-aware auto windowing");
 }
 
 main().catch(error => {
