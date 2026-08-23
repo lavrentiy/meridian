@@ -86,7 +86,7 @@ function renderHome(){
   const strip = $("sessionStrip"), resume = $("resumeStudy");
   resume.hidden = !S.vol;
   if (!S.vol){
-    strip.innerHTML = `<i class="pulse"></i><div class="summary"><b>No active study</b><span>Choose a folder or files to create a private working session.</span></div><button class="open-folder">Open study</button>`;
+    strip.innerHTML = `<i class="pulse"></i><div class="summary"><b>No active study</b><span>Choose a folder or files to create a private working session.</span></div><button class="open-folder">Open study</button><button class="open-demo" title="Generates a small synthetic CT phantom in this tab and loads it through the normal import pipeline — not patient data">Load demo study</button>`;
   } else {
     const c = contextData();
     strip.innerHTML = `<i class="pulse"></i><div class="summary"><b>${appEsc(c.patient)} · ${appEsc(c.study)}</b><span>${S.seriesList.length} series · ${appEsc(c.date)} · active ${appEsc(c.series)}</span></div><button data-go-viewer>Continue review →</button>`;
@@ -782,6 +782,26 @@ async function decodeVolume(series, ts, options={}){
   const wcs = sliceStr(s0, "x00281050"), wws = sliceStr(s0, "x00281051");
   const winNames = sliceStr(s0, "x00281055");
 
+  // Pixel Padding Value (0028,0120) and Pixel Padding Range Limit (0028,0121):
+  // the constant(s) written outside the reconstruction circle. Read defensively —
+  // the VR is US or SS depending on Pixel Representation, and implicit-VR files
+  // declare no VR at all — so take the raw two bytes in the pixel representation's
+  // signedness, and fall back to the text form for files that write it as a string.
+  // The result is coerced through Int16 exactly as the decoded voxels are below,
+  // so the comparison in autoWindowOf happens in the volume's stored domain.
+  const padTag = tag => {
+    const el = d0.elements?.[tag];
+    if (!el) return null;
+    let raw = null;
+    try { if (el.length >= 2) raw = signed ? d0.int16(tag) : d0.uint16(tag); } catch { raw = null; }
+    if (!Number.isFinite(raw)){
+      try { raw = parseFloat(d0.string(tag)); } catch { raw = null; }
+    }
+    return Number.isFinite(raw) ? (raw << 16 >> 16) : null;
+  };
+  const padValue = padTag("x00280120");
+  const padLimit = padValue === null ? null : padTag("x00280121");
+
   // Geometry
   const ps = (sliceStr(s0, "x00280030") || "1\\1").split("\\").map(Number);
   const sy = ps[0] || 1, sx = ps[1] || 1;
@@ -944,7 +964,7 @@ async function decodeVolume(series, ts, options={}){
   const nameList = (winNames || "").split("\\");
   const storedWindows = wcList.map((wc, i) => ({ wc, ww:Math.max(1,wwList[i] || wwList[0] || 1), name:(nameList[i] || "").trim() }));
   return {
-    vol, volC, nx, ny, nz, sx, sy, sz, slope, intercept, minV, maxV,
+    vol, volC, nx, ny, nz, sx, sy, sz, slope, intercept, minV, maxV, padValue, padLimit,
     rowD, colD, nrm, origin, sliceTilt, slabSegs, sliceShear: sheared ? shear : 0, gapWarn,
     sliceOrigin, sliceRowD, sliceColD, sliceNrm,
     photoInvert: photo === "MONOCHROME1",
@@ -959,6 +979,7 @@ function buildVolume(V, series){
   Object.assign(S, {
     vol:V.vol, volC:V.volC || null, nx:V.nx, ny:V.ny, nz:V.nz, sx:V.sx, sy:V.sy, sz:V.sz,
     slope:V.slope, intercept:V.intercept, minV:V.minV, maxV:V.maxV,
+    padValue:V.padValue ?? null, padLimit:V.padLimit ?? null,
     storedWC:V.storedWC, storedWW:V.storedWW, storedWindows:V.storedWindows, invert:V.photoInvert,
     rowD:V.rowD, colD:V.colD, nrm:V.nrm, origin:V.origin, labels:V.labels,
     sliceTilt:V.sliceTilt, slabSegs:V.slabSegs, sliceShear:V.sliceShear || 0, gapWarn:V.gapWarn || null,
