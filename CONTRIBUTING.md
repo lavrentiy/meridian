@@ -26,11 +26,16 @@ change set; the repository's pull-request check rejects branches that omit it.
 For volume-renderer or application-shell changes, run:
 
 ```bash
-npm run test:browser
+npm test
 ```
 
-The browser regression requires Node.js 22 or newer, Python 3, and a
-`google-chrome` executable; it does not install npm packages.
+That runs two browser regressions. `test:browser` is self-contained: it
+generates its own de-identified CT fixture. `test:modality` needs real DICOM
+objects — compressed, color, multiframe, and invalid — under a Git-ignored
+`testdata/` directory, and skips with an explicit message when they are absent.
+A skip is not a pass; bring the study set locally before claiming decoder
+coverage. Both require Node.js 22 or newer, Python 3, and a `google-chrome`
+executable; neither installs npm packages.
 
 Also open a representative de-identified study when the change touches decoding,
 geometry, measurements, persistence, or rendering. Never add private test data to

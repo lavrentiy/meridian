@@ -13,6 +13,12 @@ function autoWindowOf(V){
   return { wc: (v(lo)+v(hi))/2, ww: Math.max(1, v(hi)-v(lo)) };
 }
 const autoWindow = () => Object.assign(S, autoWindowOf(S));
+// DICOM PS3.3 C.11.2.1.2 linear VOI LUT: y = ((x-(wc-0.5))/(ww-1)+0.5)*255, clamped.
+// Equivalent ramp form: y = (x-lo)*inv with lo the ramp's zero point and inv the slope.
+// ww=1 degenerates to a step at wc-0.5; the 1e-6 floor keeps inv finite (clamp handles the rest).
+function voiRamp(wc, ww){
+  return { lo: wc - 0.5 - (ww-1)/2, inv: 255/Math.max(ww-1, 1e-6) };
+}
 const CT_WINDOWS = [
   ["ct:brain", "CT · Brain", 40, 80],
   ["ct:stroke", "CT · Stroke", 32, 8],

@@ -135,6 +135,22 @@ function volumeProxyFactor(nx,ny,nz,max3D,budgetBytes,bytesPerVoxel=2){
   const byMemory=Math.max(1,Math.ceil(Math.cbrt(nx*ny*nz*bytesPerVoxel/Math.max(1,budgetBytes))));
   return Math.max(byLimit,byMemory);
 }
+/* Mean of the ds×ds×ds source box for proxy voxel (x,y,z), clamped at the volume
+   edges (partial boxes divide by their actual voxel count). */
+function volumeProxyBoxAvg(vol, nx, ny, nz, ds, x, y, z){
+  const x0=x*ds, x1=Math.min(nx,x0+ds);
+  const y0=y*ds, y1=Math.min(ny,y0+ds);
+  const z0=z*ds, z1=Math.min(nz,z0+ds);
+  let sum=0, count=0;
+  for (let sz=z0;sz<z1;sz++){
+    const zBase=nx*ny*sz;
+    for (let sy=y0;sy<y1;sy++){
+      const rowBase=zBase+nx*sy;
+      for (let sx=x0;sx<x1;sx++){ sum+=vol[rowBase+sx]; count++; }
+    }
+  }
+  return sum/count;
+}
 
 function init3D(){
   const canvas = $("v3d");
@@ -170,9 +186,20 @@ function init3D(){
     else{let e=Math.floor(Math.log2(q)),mant=Math.round((q/Math.pow(2,e)-1)*1024);if(mant===1024){e++;mant=0;}halfLUT[i]=((e+15)<<10)|mant;}
   }
   let o=0;
-  for (let z=0;z<tz;z++) for (let y=0;y<ty;y++) for (let x=0;x<tx;x++){
-    const si=Math.min(nx-1,x*ds)+nx*(Math.min(ny-1,y*ds)+ny*Math.min(nz-1,z*ds));
-    norm[o++]=halfLUT[Math.max(0,Math.min(65535,Math.round((vol[si]-minV)*scale)))];
+  if (ds === 1){
+    for (let z=0;z<tz;z++) for (let y=0;y<ty;y++) for (let x=0;x<tx;x++){
+      const si=x+nx*(y+ny*z);
+      norm[o++]=halfLUT[Math.max(0,Math.min(65535,Math.round((vol[si]-minV)*scale)))];
+    }
+  } else {
+    // Box-average the ds×ds×ds source region per proxy voxel (clamped at the volume
+    // edges) instead of nearest-voxel decimation — nearest sampling could skip thin
+    // bright structures entirely when ds>1. Boxes tile the source volume exactly once,
+    // so this remains a single pass over every source voxel.
+    for (let z=0;z<tz;z++) for (let y=0;y<ty;y++) for (let x=0;x<tx;x++){
+      const avg=volumeProxyBoxAvg(vol, nx, ny, nz, ds, x, y, z);
+      norm[o++]=halfLUT[Math.max(0,Math.min(65535,Math.round((avg-minV)*scale)))];
+    }
   }
   const tex = new THREE.DataTexture3D(norm, tx, ty, tz);
   tex.format = THREE.RedFormat; tex.type = THREE.HalfFloatType; tex.internalFormat = "R16F";
@@ -182,6 +209,21 @@ function init3D(){
   const [tfLo,tfHi]=transferPreset($("tf3d").value), tfData=transferLUT($("tf3d").value,tfLo,tfHi);
   const tfTex=new THREE.DataTexture(tfData,256,1,THREE.RGBAFormat,THREE.UnsignedByteType);
   tfTex.minFilter=tfTex.magFilter=THREE.LinearFilter; tfTex.generateMipmaps=false; tfTex.needsUpdate=true;
+
+  // 2D/3D colormap parity (math review A7): read the exact same 256-entry CPU tables
+  // mpr-views.js uses (COLOR_TABLES — INFERNO/VIRIDIS/TURBO), instead of a duplicated
+  // in-shader fit. One 256×4 texture, row per colormap index (row 0 unused/grayscale;
+  // u_cmap==0 stays a plain vec3(t) in the shader and never samples it).
+  const cmapData = new Uint8Array(256*4*4);
+  for (let c=1;c<COLOR_TABLES.length;c++){
+    const table = COLOR_TABLES[c];
+    for (let i=0;i<256;i++){
+      const o=(c*256+i)*4, q=i*3;
+      cmapData[o]=table[q]; cmapData[o+1]=table[q+1]; cmapData[o+2]=table[q+2]; cmapData[o+3]=255;
+    }
+  }
+  const cmapTex=new THREE.DataTexture(cmapData,256,4,THREE.RGBAFormat,THREE.UnsignedByteType);
+  cmapTex.minFilter=cmapTex.magFilter=THREE.LinearFilter; cmapTex.generateMipmaps=false; cmapTex.flipY=false; cmapTex.needsUpdate=true;
 
   const px = nx*S.sx, py = ny*S.sy, pz = nz*S.sz, m = Math.max(px,py,pz);
   const size = new THREE.Vector3(px/m, py/m, pz/m);
@@ -194,7 +236,7 @@ function init3D(){
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
-      u_data:{ value:tex }, u_transfer:{ value:tfTex }, u_size:{ value:size },
+      u_data:{ value:tex }, u_transfer:{ value:tfTex }, u_cmapTex:{ value:cmapTex }, u_size:{ value:size },
       u_cam:{ value:new THREE.Vector3() },
       u_bmin:{ value:size.clone().multiplyScalar(-0.5) },
       u_bmax:{ value:size.clone().multiplyScalar(0.5) },
@@ -214,12 +256,14 @@ function init3D(){
     fragmentShader: `
       precision highp float; precision highp sampler3D;
       in vec3 vPos; out vec4 outColor;
-      uniform sampler3D u_data; uniform sampler2D u_transfer;
+      uniform sampler3D u_data; uniform sampler2D u_transfer; uniform sampler2D u_cmapTex;
       uniform vec3 u_size, u_cam, u_bmin, u_bmax, u_voxel, u_crop0, u_crop1, u_clipPos, u_clipN;
       uniform float u_lo, u_hi, u_density, u_opacity, u_refStep, u_clipSign;
       uniform int u_steps, u_mode, u_cmap, u_invert, u_clipOn;
       vec2 hitBox(vec3 ro, vec3 rd){
-        vec3 inv = 1.0/rd, t0 = (u_bmin-ro)*inv, t1 = (u_bmax-ro)*inv;
+        vec3 s = sign(rd); s += (1.0-abs(s)); // sign(0.0)==0.0 in GLSL: force zero components to +1 before flooring
+        vec3 rdSafe = s*max(abs(rd),1e-6), inv = 1.0/rdSafe; // avoids 0*inf==NaN when a ray lies on a slab plane
+        vec3 t0 = (u_bmin-ro)*inv, t1 = (u_bmax-ro)*inv;
         vec3 tmin = min(t0,t1), tmax = max(t0,t1);
         return vec2(max(max(tmin.x,tmin.y),tmin.z), min(min(tmax.x,tmax.y),tmax.z));
       }
@@ -238,32 +282,14 @@ function init3D(){
           rawAt(p+vec3(0.,u_voxel.y,0.)) - rawAt(p-vec3(0.,u_voxel.y,0.)),
           rawAt(p+vec3(0.,0.,u_voxel.z)) - rawAt(p-vec3(0.,0.,u_voxel.z)));
       }
-      // polynomial fit of matplotlib inferno (perceptually uniform)
-      vec3 inferno(float t){
-        const vec3 c0 = vec3(0.00021894037,0.0016510046,-0.019480898);
-        const vec3 c1 = vec3(0.10651342,0.56395644,3.9327124);
-        const vec3 c2 = vec3(11.602493,-3.9728540,-15.942394);
-        const vec3 c3 = vec3(-41.703996,17.436399,44.354145);
-        const vec3 c4 = vec3(77.162936,-33.402359,-81.807309);
-        const vec3 c5 = vec3(-71.319428,32.626064,73.209520);
-        const vec3 c6 = vec3(25.131126,-12.242669,-23.070325);
-        return clamp(c0+t*(c1+t*(c2+t*(c3+t*(c4+t*(c5+t*c6))))),0.0,1.0);
+      // Sample the exact CPU colormap tables (mpr-views.js COLOR_TABLES) uploaded to
+      // u_cmapTex — one row per colormap index — so 2D MPR and 3D agree on color for
+      // the same scalar (math review A7). Row 0 is unused; u_cmap==0 stays grayscale.
+      vec3 shade(float t){
+        if (u_cmap == 0) return vec3(t);
+        float x = (t*255.0+0.5)/256.0, y = (float(u_cmap)+0.5)/4.0;
+        return texture(u_cmapTex, vec2(x,y)).rgb;
       }
-      vec3 viridis(float t){
-        if(t<.25)return mix(vec3(.267,.005,.329),vec3(.231,.322,.545),t*4.);
-        if(t<.5)return mix(vec3(.231,.322,.545),vec3(.129,.569,.549),(t-.25)*4.);
-        if(t<.75)return mix(vec3(.129,.569,.549),vec3(.369,.788,.384),(t-.5)*4.);
-        return mix(vec3(.369,.788,.384),vec3(.992,.906,.145),(t-.75)*4.);
-      }
-      vec3 turbo(float t){
-        if(t<.167)return mix(vec3(.188,.071,.231),vec3(.275,.420,.890),t*6.);
-        if(t<.333)return mix(vec3(.275,.420,.890),vec3(.157,.737,.922),(t-.167)*6.);
-        if(t<.5)return mix(vec3(.157,.737,.922),vec3(.196,.949,.596),(t-.333)*6.);
-        if(t<.667)return mix(vec3(.196,.949,.596),vec3(.643,.988,.235),(t-.5)*6.);
-        if(t<.833)return mix(vec3(.643,.988,.235),vec3(.976,.729,.220),(t-.667)*6.);
-        return mix(vec3(.976,.729,.220),vec3(.478,.016,.012),(t-.833)*6.);
-      }
-      vec3 shade(float t){ return u_cmap==1 ? inferno(t) : u_cmap==2 ? viridis(t) : u_cmap==3 ? turbo(t) : vec3(t); }
       void main(){
         vec3 rd = normalize(vPos - u_cam);
         vec2 t = hitBox(u_cam, rd);
@@ -295,7 +321,7 @@ function init3D(){
             } else if(u_mode==3 && tf.a>.025){
               vec3 gr=grad(p), n=normalize(gr); float ndl=abs(dot(n,rd));
               surfaceCol=tf.rgb*(.25+.75*ndl)+vec3(.22)*pow(ndl,32.0); surfaceHit=true; break;
-            } else if(u_mode!=1 && u_mode!=3 && tf.a>.001 && g > best){ best = g; bestT = t.x + float(i)*dt; }
+            } else if(u_mode!=1 && u_mode!=3 && tf.a>.001 && g > best){ best = g; bestT = t.x + (float(i)+jitter)*dt; }
           }
           p += rd*dt;
         }
@@ -525,7 +551,7 @@ function init3D(){
     syncCrosshair(){ setCross(); syncRects(); if (clip.axis >= 0 || sliceMode) render(); },
     resize,
     prepareSnapshot(){quality(false);render();},
-    diagnostics(){return {texture:[tx,ty,tz],source:[nx,ny,nz],downsample:ds,max3D,budgetMB,highSteps,interactiveSteps,lost,glError:gl.getError(),programs:renderer.info.programs.map(p=>({runnable:p.diagnostics?.runnable,log:p.diagnostics?.fragmentShader?.log||p.diagnostics?.programLog||""}))};},
+    diagnostics(){return {texture:[tx,ty,tz],source:[nx,ny,nz],downsample:ds,max3D,budgetMB,highSteps,interactiveSteps,lost,glError:gl.getError(),programs:renderer.info.programs.map(p=>({runnable:p.diagnostics?.runnable,log:p.diagnostics?.fragmentShader?.log||p.diagnostics?.programLog||""})),cmapTexture:Array.from(cmapTex.image.data)};},
     dispose(){
       clearTimeout(refineTimer);events.abort();
       canvas.removeEventListener("webglcontextlost", onContextLoss);
@@ -534,7 +560,7 @@ function init3D(){
       rects.forEach(r => { r.geometry.dispose(); r.material.dispose(); });
       filled.forEach(r=>r.geometry.dispose());sliceMat.dispose();cropGeo.dispose();cropBox.material.dispose();
       gz.forEach(r => r.dispose());
-      tex.dispose();tfTex.dispose(); mat.dispose(); mesh.geometry.dispose(); renderer.dispose();
+      tex.dispose();tfTex.dispose();cmapTex.dispose(); mat.dispose(); mesh.geometry.dispose(); renderer.dispose();
     }
   };
   const cr=cropRange();setCrop(cr.map(x=>x[0]),cr.map(x=>x[1]));
@@ -557,5 +583,6 @@ function sync3DWindow(){
   if (!R3) return;
   const range = (S.maxV-S.minV)*S.slope || 1;
   const base = S.minV*S.slope + S.intercept;
-  R3.setWindow((S.wc - S.ww/2 - base)/range, (S.wc + S.ww/2 - base)/range);
+  const { lo } = voiRamp(S.wc, S.ww), hi = lo + Math.max(S.ww-1, 1e-6); // DICOM linear VOI ramp endpoints (windowing.js)
+  R3.setWindow((lo - base)/range, (hi - base)/range);
 }

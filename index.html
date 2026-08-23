@@ -414,6 +414,14 @@
   #status{font-size:11px;color:var(--orange);min-height:16px;max-width:76ch;text-align:center;white-space:pre-wrap}
   #cancelLoad{border-color:rgba(225,118,97,.55);color:#f0a08f}
 
+  /* viewer-level operation feedback; loader progress stays inside #drop */
+  #annotationNotice{position:fixed;right:16px;bottom:38px;z-index:45;max-width:min(440px,calc(100vw - 32px));
+    padding:10px 13px;border:1px solid rgba(var(--accent-rgb),.5);border-radius:6px;background:rgba(18,26,32,.96);
+    color:var(--text);box-shadow:0 12px 35px rgba(0,0,0,.55);line-height:1.45;opacity:0;visibility:hidden;
+    transform:translateY(8px);transition:opacity .16s,transform .16s,visibility .16s;pointer-events:none}
+  #annotationNotice.show{opacity:1;visibility:visible;transform:translateY(0)}
+  #annotationNotice.error{border-color:rgba(239,173,103,.7);color:#ffd3a5}
+
   /* ── status bar ── */
   footer#wl{display:none;align-items:center;gap:14px;padding:5px 12px;background:var(--panel);border-top:1px solid var(--line);font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden}
   footer#wl.show{display:flex}
@@ -480,7 +488,7 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 4.5h9.6M6.2 2.5h3.6M5 4.5l.7 9h4.6l.7-9M6.8 7v4M9.2 7v4"/></svg></button>
     <button id="exportAnnotations" aria-label="Export annotations" title="Export measurements and ROIs to a JSON file">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8.5M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg></button>
-    <button id="importAnnotations" aria-label="Import annotations" title="Import measurements and ROIs from a JSON file">
+    <button id="importAnnotations" aria-label="Import annotations" title="Import measurements and ROIs exported from this DICOM series">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.5V2M4.5 5.5 8 2l3.5 3.5M2.5 13.5h11"/></svg></button>
     <button id="cineBtn" aria-label="Play cine loop" aria-pressed="false" title="Play the hovered stack as a cine loop (Space)">
       <svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 7 5-7 5z"/></svg></button>
@@ -717,6 +725,8 @@
   </div>
 </div>
 
+<div id="annotationNotice" role="status" aria-live="polite" aria-atomic="true"></div>
+
 <div id="drop" class="hide">
   <div class="box" id="dropbox">
     <svg class="mark big" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="ring" cx="12" cy="12" r="9.3"/><line class="m-sag" x1="12" y1="2.4" x2="12" y2="21.6"/><line class="m-ax" x1="2.4" y1="12" x2="21.6" y2="12"/><line class="m-cor" x1="5" y1="19" x2="19" y2="5"/><circle class="hub" cx="12" cy="12" r="1.7"/></svg>
@@ -754,149 +764,6 @@ const S = {
   storedWindows:[]
 };
 
-/* Annotations deliberately live only in this browser's IndexedDB. Records contain
-   geometry-relative coordinates and DICOM UIDs, never pixels or patient metadata. */
-const ANNOTATIONS = { db:null, key:"", writeTimer:0 };
-function annotationKey(entry = S.seriesList[S.curIdx]){
-  const first = entry?.slices?.[0];
-  const d = first?.ds;
-  const study = d?.string("x0020000d") || "study-unknown";
-  const series = d?.string("x0020000e") || (first?.name ? `series-${first.name}` : "series-unknown");
-  return `${study}/${series}`;
-}
-function resetAnnotationDB(){
-  ANNOTATIONS.db = null;
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.deleteDatabase("meridian-annotations");
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
-}
-function openAnnotationDB(){
-  if (ANNOTATIONS.db) return Promise.resolve(ANNOTATIONS.db);
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("meridian-annotations", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("series", { keyPath:"key" });
-    req.onsuccess = () => { ANNOTATIONS.db = req.result; resolve(req.result); };
-    req.onerror = async (err) => {
-      console.warn("IndexedDB open failed, resetting annotation DB", err);
-      try {
-        await resetAnnotationDB();
-        const retry = indexedDB.open("meridian-annotations", 1);
-        retry.onupgradeneeded = () => retry.result.createObjectStore("series", { keyPath:"key" });
-        retry.onsuccess = () => { ANNOTATIONS.db = retry.result; resolve(retry.result); };
-        retry.onerror = () => reject(retry.error);
-      } catch(e) { reject(e); }
-    };
-  });
-}
-async function annotationRecord(key){
-  try {
-    const db = await openAnnotationDB();
-    return new Promise((resolve, reject) => {
-      const req = db.transaction("series", "readonly").objectStore("series").get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-  } catch (err) {
-    console.warn("Could not read annotation record", err);
-    return null;
-  }
-}
-function annotationSnapshot(){
-  const out = {};
-  for (const k of MPR_PLANES){
-    const v = views[k];
-    if (v.ruler) out[k] = { ...(out[k] || {}), ruler:{...v.ruler} };
-    if (v.roi) out[k] = { ...(out[k] || {}), roi:{...v.roi} };
-  }
-  return out;
-}
-function syncAnnotationButton(){
-  const has = Object.values(annotationSnapshot()).some(a => a.ruler || a.roi);
-  $("clearAnnotations").disabled = !S.vol || !has;
-  if ($("exportAnnotations")) $("exportAnnotations").disabled = !S.vol || !has;
-  if ($("importAnnotations")) $("importAnnotations").disabled = !S.vol;
-}
-async function writeAnnotations(key = ANNOTATIONS.key, annotations = annotationSnapshot()){
-  if (!key) return;
-  try {
-    const db = await openAnnotationDB();
-    const store = db.transaction("series", "readwrite").objectStore("series");
-    if (Object.keys(annotations).length) store.put({ key, version:1, savedAt:Date.now(), annotations });
-    else store.delete(key);
-  } catch (err) { console.warn("Could not save annotations", err); }
-}
-function persistAnnotations(){
-  clearTimeout(ANNOTATIONS.writeTimer);
-  const key = ANNOTATIONS.key, annotations = annotationSnapshot();
-  ANNOTATIONS.writeTimer = setTimeout(() => { writeAnnotations(key, annotations); }, 120);
-  syncAnnotationButton();
-}
-function validAnnotation(a){
-  return a && [a.x0,a.y0,a.x1,a.y1].every(Number.isFinite);
-}
-async function restoreAnnotations(entry){
-  ANNOTATIONS.key = annotationKey(entry);
-  for (const k of MPR_PLANES){ views[k].ruler = null; views[k].roi = null; }
-  try {
-    const record = await annotationRecord(ANNOTATIONS.key);
-    for (const k of MPR_PLANES){
-      const saved = record?.annotations?.[k];
-      if (validAnnotation(saved?.ruler)) views[k].ruler = {...saved.ruler};
-      if (validAnnotation(saved?.roi) && Number.isFinite(saved.roi.at)) views[k].roi = {...saved.roi};
-    }
-    if (record) status("Restored saved annotations for this series.");
-  } catch (err) { console.warn("Could not restore annotations", err); }
-  syncAnnotationButton();
-}
-async function clearAnnotations(){
-  for (const k of MPR_PLANES){ views[k].ruler = null; views[k].roi = null; }
-  await writeAnnotations();
-  syncAnnotationButton(); drawAll();
-}
-function exportAnnotations(){
-  const snapshot = annotationSnapshot();
-  if (!Object.keys(snapshot).length) { status("No annotations to export."); return; }
-  const payload = {
-    application: "Meridian",
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    seriesKey: ANNOTATIONS.key,
-    annotations: snapshot
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  const filename = `meridian-annotations-${(ANNOTATIONS.key || "series").replace(/[\/\\?%*:|"<>]/g, "_")}.json`;
-  a.href = url; a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  status(`Exported annotations to ${filename}`);
-}
-async function importAnnotationsFile(file){
-  if (!file) return;
-  try {
-    const text = await file.text();
-    const data = JSON.parse(text);
-    if (data?.application !== "Meridian" || !data?.annotations || typeof data.annotations !== "object") {
-      throw new Error("Invalid annotation file format.");
-    }
-    let restoredCount = 0;
-    for (const k of MPR_PLANES){
-      const imported = data.annotations[k];
-      if (validAnnotation(imported?.ruler)) { views[k].ruler = {...imported.ruler}; restoredCount++; }
-      if (validAnnotation(imported?.roi) && Number.isFinite(imported.roi.at)) { views[k].roi = {...imported.roi}; restoredCount++; }
-    }
-    if (restoredCount === 0) throw new Error("No valid ruler or ROI annotations found in file.");
-    await writeAnnotations();
-    syncAnnotationButton(); drawAll();
-    status(`Imported ${restoredCount} annotation(s) from ${file.name}`);
-  } catch (err) {
-    console.error(err);
-    status(`Import annotations failed: ${err.message || err}`);
-  }
-}
-
 const $ = id => document.getElementById(id);
 const status = m => { $("status").textContent = m || ""; };
 /* toggle-button state: visual .active + aria-pressed always move together */
@@ -925,6 +792,7 @@ const SUPPORTED_TS = new Set([...UNCOMPRESSED, TS.RLE, TS.JPB,
   TS.JPLL, TS.JPLLSV1, TS.JLS, TS.JLSN, TS.J2KL, TS.J2K]);
 
 </script>
+<script src="src/annotations.js"></script>
 <script src="src/app-shell.js"></script>
 <script src="src/windowing.js"></script>
 <script src="src/mpr-views.js"></script>

@@ -404,6 +404,26 @@ addEventListener("drop", async e => {
   loadFiles(files);
 });
 
+/* Echo discriminator for series grouping (docs/math-review-2026-08-22.md A3).
+   Interleaved multi-echo MR ships every echo under ONE SeriesInstanceUID with
+   pairwise-identical ImagePositionPatient. Grouped together the echoes
+   double-count nz, interleave in the position sort, and — once at least half the
+   gaps are zero — collapse the median gap, at which point the volume falls back
+   to an invented 1 mm spacing. Echo Numbers (0018,0086) separates them; Echo
+   Time (0018,0081) is the fallback for files that omit it.
+   Read from the top-level dataset: an enhanced-multiframe object carries its
+   echo identity in per-frame functional groups (which sliceStr resolves, but
+   only for the geometry/rescale tags it maps), so such an object stays a single
+   group here exactly as it did before. */
+const echoOf = ds => {
+  const num = (ds.string("x00180086") || "").split("\\")[0].trim();
+  if (num) return { key:`E${num}`, label:`E${num}`, sort:parseFloat(num) || 0 };
+  const te = parseFloat((ds.string("x00180081") || "").split("\\")[0]);
+  return Number.isFinite(te)
+    ? { key:`TE${te.toFixed(3)}`, label:`TE ${+te.toFixed(2)} ms`, sort:te }
+    : { key:"", label:"", sort:0 };
+};
+
 async function loadFiles(files){
   if (!files.length) return;
   const job = beginLoad("study");
@@ -436,14 +456,16 @@ async function loadFiles(files){
     if (!slices.length)
       throw new Error(`No DICOM image files in the selection (${unreadable} unreadable, ${noPixel} without pixel data).`);
 
-    // Group by SeriesInstanceUID + dimensions. A series that holds several
+    // Group by SeriesInstanceUID + dimensions + echo. A series that holds several
     // angled slabs (disc-angled axials sharing one UID) stays ONE series —
     // the per-slice angle variation is surfaced in the UI instead of split.
+    // Echoes are the opposite case: they occupy the SAME positions, so they can
+    // only ever be assembled as separate volumes.
     const groups = new Map();
     for (const s of slices){
       const uid = s.ds.string("x0020000e") || "unknown";
       const rows = s.ds.uint16("x00280010"), cols = s.ds.uint16("x00280011");
-      const key = `${uid}|${rows}x${cols}`;
+      const key = `${uid}|${rows}x${cols}|${echoOf(s.ds).key}`;
       (groups.get(key) || groups.set(key, []).get(key)).push(s);
     }
     const preflight = studyMemoryPreflight(groups, files.reduce((n, f) => n + (f.size || 0), 0));
@@ -461,6 +483,7 @@ async function loadFiles(files){
       const d = sl[0].ds;
       const ang = sl.map(sliceTiltOf);
       const tilts = ang.map(a => a.tilt);
+      const echo = echoOf(d);
       return {
         slices: sl,
         num: parseInt(d.string("x00200011")) || 0,
@@ -469,10 +492,21 @@ async function loadFiles(files){
         modality: (d.string("x00080060") || "").trim().toUpperCase(),
         color: (d.uint16("x00280002") || 1) >= 3, // SamplesPerPixel — RGB/YBR objects
         tiltMin: Math.min(...tilts), tiltMax: Math.max(...tilts),
-        slabs: new Set(ang.map(a => a.key)).size
+        slabs: new Set(ang.map(a => a.key)).size,
+        uid: d.string("x0020000e") || "unknown",
+        echoKey: echo.key, echoLabel: echo.label, echoSort: echo.sort, echoSplit: false
       };
-    }).sort((a, b) => a.num - b.num);
+    }).sort((a, b) => a.num - b.num || a.echoSort - b.echoSort);
     seriesList.forEach(s => s.tag = "S" + s.num);
+    // Name the echoes only where the split actually happened. Every other series
+    // — including single-echo MR that carries an Echo Numbers tag — keeps exactly
+    // its stored description, and its annotation record keeps its existing key.
+    const echoesOf = new Map();
+    for (const s of seriesList) (echoesOf.get(s.uid) || echoesOf.set(s.uid, new Set()).get(s.uid)).add(s.echoKey);
+    for (const s of seriesList) if (s.echoKey && echoesOf.get(s.uid).size > 1){
+      s.echoSplit = true;
+      s.desc = `${s.desc} · ${s.echoLabel}`;
+    }
 
     // Default MPR volume: the series that REFORMATS best. Most slices alone is a
     // trap — it favours thick multi-angle stacks (e.g. a 37-slice disc-angled
@@ -779,11 +813,20 @@ async function decodeVolume(series, ts, options={}){
   }
   series.sort((a,b)=> (a.pos!=null && b.pos!=null) ? a.pos-b.pos : (a.inst-b.inst || a.frame-b.frame));
 
-  // through-plane spacing: median inter-slice gap (robust to jumps between slabs)
-  const gaps = [];
-  for (let i=1;i<series.length;i++) if (series[i].pos!=null && series[i-1].pos!=null) gaps.push(Math.abs(series[i].pos-series[i-1].pos));
-  gaps.sort((a,b)=>a-b);
-  let sz = gaps.length ? gaps[gaps.length>>1] : (parseFloat(sliceStr(s0, "x00180088")) || parseFloat(sliceStr(s0, "x00180050")) || 1);
+  // through-plane spacing: median inter-slice gap (robust to jumps between slabs).
+  // Each gap keeps the index of its later slice so the uniformity check below can
+  // tell an intra-slab gap from a legitimate jump between slabs.
+  const gapAt = [];
+  for (let i=1;i<series.length;i++)
+    if (series[i].pos!=null && series[i-1].pos!=null) gapAt.push({ gap:Math.abs(series[i].pos-series[i-1].pos), k:i });
+  const gaps = gapAt.map(g => g.gap).sort((a,b)=>a-b);
+  const medianGap = gaps.length ? gaps[gaps.length>>1] : 0;
+  let sz = gaps.length ? medianGap : (parseFloat(sliceStr(s0, "x00180088")) || parseFloat(sliceStr(s0, "x00180050")) || 1);
+  // Positions exist but at least half the gaps are zero: slices share positions
+  // (an unsplit multi-contrast series), so no spacing could be measured at all
+  // and the 1 mm below is invented. That must never pass silently — it is folded
+  // into the same warning as non-uniform spacing.
+  const duplicated = gaps.length > 0 && medianGap === 0;
   sz = sz || 1;
 
   // per-slice tilt (sorted order) and contiguous same-orientation slab segments
@@ -795,14 +838,67 @@ async function decodeVolume(series, ts, options={}){
     else slabSegs.push({ start:k, count:1, iop:s.iopKey, tilt:s.tiltS });
   });
 
-  // Per-slice patient geometry (sorted order). A multi-slab stack has no single
-  // rigid geometry, so cross-series localization must use each slice's actual
-  // position/orientation — otherwise a point picked in another series lands off.
-  const multiSlab = slabSegs.length > 1;
-  const sliceOrigin = multiSlab ? series.map(s => (sliceStr(s, "x00200032")||"0\\0\\0").split("\\").map(Number)) : null;
-  const sliceRowD   = multiSlab ? series.map(s => s.rowS) : null;
-  const sliceColD   = multiSlab ? series.map(s => s.colS) : null;
-  const sliceNrm    = multiSlab ? series.map(s => s.nrmS) : null;
+  // Non-uniform spacing (finding A2). The volume is built on ONE through-plane
+  // step, so a stack with missing or variable slices is silently compressed or
+  // stretched onto it and every through-plane distance is then wrong. Meridian
+  // does not resample; it reports the condition instead of implying a grid it
+  // does not have. A disc-angled multi-slab series must not raise this, so two
+  // things are kept out of the comparison: the gap straddling a slab boundary,
+  // which is the expected jump between separately positioned slabs, and the other
+  // slabs' gaps — spacing is measured along the stack's AVERAGE normal, so slabs
+  // at different angles project to legitimately different steps and each is
+  // therefore judged against its own median.
+  const slabStarts = new Set(slabSegs.map(s => s.start));
+  const slabOf = [];
+  slabSegs.forEach((seg, si) => { for (let k = seg.start; k < seg.start + seg.count; k++) slabOf[k] = si; });
+  const perSlab = slabSegs.map(() => []);
+  for (const g of gapAt) if (!slabStarts.has(g.k)) perSlab[slabOf[g.k]].push(g.gap);
+  let uneven = false, min = Infinity, max = -Infinity;
+  for (const list of perSlab){
+    if (!list.length) continue;
+    const med = list.slice().sort((a,b) => a-b)[list.length>>1];
+    for (const g of list){
+      if (g < min) min = g;
+      if (g > max) max = g;
+      if (med > 0 && Math.abs(g - med) > 0.1*med) uneven = true;
+    }
+  }
+  // A stack with no gap inside any slab has nothing to measure; if its median
+  // still collapsed to zero, report the range over every gap rather than nothing.
+  if (duplicated && min === Infinity) for (const g of gapAt){
+    if (g.gap < min) min = g.gap;
+    if (g.gap > max) max = g.gap;
+  }
+  const gapWarn = (uneven || duplicated) && min !== Infinity
+    ? { min, max, median:medianGap, assumed:sz, duplicated }
+    : null;
+
+  // One shared orientation does not imply a rigid grid: a tilted-gantry CT keeps
+  // a single IOP while ImagePositionPatient drifts in-plane, so placing slice k
+  // at origin + k·sz·nrm shears the whole stack. Measure the in-plane residual of
+  // every slice against the first; half a pixel is the smallest drift that can
+  // move a reformat by a visible amount.
+  const sliceIPP = series.map(s => {
+    const p = (sliceStr(s, "x00200032") || "").split("\\").map(Number);
+    return p.length === 3 && p.every(Number.isFinite) ? p : null;
+  });
+  let shear = 0;
+  // Per-slice geometry needs every slice's own IPP; without one the fallback
+  // origin would be worse than the sheared grid, so leave such a stack rigid.
+  if (sliceIPP.every(Boolean)) for (const p of sliceIPP){
+    const d = v3sub(p, sliceIPP[0]), a = v3dot(d, nrm);
+    shear = Math.max(shear, Math.hypot(d[0]-a*nrm[0], d[1]-a*nrm[1], d[2]-a*nrm[2]));
+  }
+  const sheared = shear > 0.5*Math.max(sx, sy);
+
+  // Per-slice patient geometry (sorted order). A multi-slab or sheared stack has
+  // no single rigid geometry, so cross-series localization must use each slice's
+  // actual position/orientation — otherwise a point picked in another series lands off.
+  const perSliceGeom = slabSegs.length > 1 || sheared;
+  const sliceOrigin = perSliceGeom ? sliceIPP.map(p => p || [0,0,0]) : null;
+  const sliceRowD   = perSliceGeom ? series.map(s => s.rowS) : null;
+  const sliceColD   = perSliceGeom ? series.map(s => s.colS) : null;
+  const sliceNrm    = perSliceGeom ? series.map(s => s.nrmS) : null;
 
   const nx = cols, ny = rows, nz = series.length;
   const guardMB = nx*ny*nz*(rgb ? 6 : 2) / 1048576;
@@ -849,7 +945,7 @@ async function decodeVolume(series, ts, options={}){
   const storedWindows = wcList.map((wc, i) => ({ wc, ww:Math.max(1,wwList[i] || wwList[0] || 1), name:(nameList[i] || "").trim() }));
   return {
     vol, volC, nx, ny, nz, sx, sy, sz, slope, intercept, minV, maxV,
-    rowD, colD, nrm, origin, sliceTilt, slabSegs,
+    rowD, colD, nrm, origin, sliceTilt, slabSegs, sliceShear: sheared ? shear : 0, gapWarn,
     sliceOrigin, sliceRowD, sliceColD, sliceNrm,
     photoInvert: photo === "MONOCHROME1",
     storedWC: storedWindows[0]?.wc ?? null,
@@ -865,7 +961,7 @@ function buildVolume(V, series){
     slope:V.slope, intercept:V.intercept, minV:V.minV, maxV:V.maxV,
     storedWC:V.storedWC, storedWW:V.storedWW, storedWindows:V.storedWindows, invert:V.photoInvert,
     rowD:V.rowD, colD:V.colD, nrm:V.nrm, origin:V.origin, labels:V.labels,
-    sliceTilt:V.sliceTilt, slabSegs:V.slabSegs,
+    sliceTilt:V.sliceTilt, slabSegs:V.slabSegs, sliceShear:V.sliceShear || 0, gapWarn:V.gapWarn || null,
     sliceOrigin:V.sliceOrigin, sliceRowD:V.sliceRowD, sliceColD:V.sliceColD, sliceNrm:V.sliceNrm,
     ix:V.nx>>1, iy:V.ny>>1, iz:V.nz>>1,
     rotK:null, rotAng:0 // reset oblique for the new volume
@@ -881,10 +977,26 @@ function buildVolume(V, series){
     : S.slabSegs.length > 1
       ? `<span style="color:var(--orange)">∠${fmtDeg(tmin)}–${fmtDeg(tmax)} · ${S.slabSegs.length} ANGLES</span>`
       : `<span style="color:var(--orange)">∠${fmtDeg(tmax)} OBLIQUE</span>`;
+  // Slice origins drift in-plane (tilted gantry): the stack is reformatted from
+  // each slice's own position, and no single rigid grid describes it.
+  const shearMeta = S.sliceShear > 0
+    ? `<span style="color:var(--orange)" title="slice origins drift up to ${S.sliceShear.toFixed(2)} mm in-plane; per-slice geometry is in use">⇗ SHEARED STACK ${S.sliceShear.toFixed(1)} mm</span>`
+    : "";
+  // Through-plane distance assumes ONE spacing for the whole stack. Missing or
+  // variable slices — and duplicate positions that leave no spacing to measure —
+  // make that assumption wrong, so say so rather than reformat in silence.
+  const gw = S.gapWarn;
+  const gapRange = gw ? `${gw.min.toFixed(1)}–${gw.max.toFixed(1)} mm` : "";
+  const gapMeta = !gw ? "" : `<span style="color:var(--orange)" title="${esc(
+      (gw.duplicated
+        ? `slices share positions, so no through-plane spacing could be measured and ${S.sz.toFixed(2)} mm is assumed`
+        : `inter-slice gaps run ${gapRange} but the volume is built on the median ${gw.median.toFixed(2)} mm`)
+      + " — through-plane distances, reformats and 3D proportions may be wrong. Meridian does not resample the stack."
+    )}">≠ SPACING ${gw.duplicated ? `DUPLICATE POSITIONS · ${S.sz.toFixed(2)} mm ASSUMED` : gapRange}</span>`;
   S.metaHTML =
     `<b>${esc(pn.replace(/\^/g," ").trim())}</b><span>${esc(desc)}</span>` +
     `<span>${V.nx}×${V.ny}×${V.nz} vox</span>` +
     `<span>${S.sx.toFixed(2)}/${S.sy.toFixed(2)}/${S.sz.toFixed(2)} mm</span>` +
-    angMeta;
+    angMeta + shearMeta + gapMeta;
   $("meta").innerHTML = S.metaHTML;
 }

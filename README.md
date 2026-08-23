@@ -1,167 +1,212 @@
-# meridian
+<div align="center">
 
-**A local-first DICOM imaging workstation for study review, MPR, 3D, and series management.**
+<h1>Meridian</h1>
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-![Single entry](https://img.shields.io/badge/build-single%20HTML%20entry-black)
-![Offline](https://img.shields.io/badge/network-none-brightgreen)
-![WebGL2](https://img.shields.io/badge/3D-WebGL2%20raycast-magenta)
+<p><strong>A local-first DICOM workstation for study review, MPR, and 3D volume rendering</strong></p>
+
+<p>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square"></a>
+  <a href="#architecture"><img alt="No build step" src="https://img.shields.io/badge/runtime-no%20build-64748b?style=flat-square"></a>
+  <a href="#at-a-glance"><img alt="Runs offline" src="https://img.shields.io/badge/network-none-22c55e?style=flat-square"></a>
+  <a href="#advanced-volume-rendering"><img alt="WebGL2 volume rendering" src="https://img.shields.io/badge/3D-WebGL2-a855f7?style=flat-square"></a>
+  <a href="#compatibility"><img alt="Desktop browser support" src="https://img.shields.io/badge/platform-desktop%20browser-0ea5e9?style=flat-square"></a>
+</p>
+
+<p>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#capabilities">Capabilities</a> ·
+  <a href="#dicom-support">DICOM support</a> ·
+  <a href="#validation">Validation</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+</div>
 
 > [!WARNING]
-> **For research and education only — not a medical device.** Not cleared or
-> certified for clinical or diagnostic use. See [Disclaimer](#disclaimer).
+> **For research and education only — not a medical device.** Meridian is not
+> cleared or certified for clinical or diagnostic use. See the
+> [full disclaimer](#disclaimer).
 
-![Meridian — linked sagittal, coronal, and axial acquired series](docs/hero.png)
+![Meridian showing linked sagittal, coronal, and axial acquired series](docs/hero.png)
 
-Open [index.html](index.html) to enter the Meridian workstation. Its routed
-Overview, Viewer, and Series workspaces run as one portable offline app — plain
-HTML with classic scripts, no build step and no bundler, so it opens straight
-from `file://`. Keep `src/` and `lib/` next to `index.html`. Drop a study folder
-to get linked axial / coronal / sagittal MPR views plus a WebGL2 raycast 3D
-volume. No upload and no network — everything runs in the tab.
+<p align="center"><em>Linked acquired series with patient-space localizers, oblique geometry, and full-resolution source images.</em></p>
+
+Meridian turns a browser tab into a private imaging workspace. Open a DICOM
+study locally to inspect acquired series, linked multiplanar reformats, and a
+WebGL2 raycast volume—without uploading data, running a backend, or building the
+project first.
+
+## At a glance
+
+| Local by design | Geometry you can inspect | Powerful, portable runtime |
+| --- | --- | --- |
+| Study files remain on-device and annotations stay browser-local. Meridian makes no network requests. | Views identify acquired, reformatted, and rendered data; pixel spacing and obliquity remain visible. | Plain HTML and classic JavaScript open from `file://`; 3D rendering runs through vendored WebGL2 dependencies. |
 
 ## Quick start
 
-1. Clone or download this repo (keep `src/` and `lib/` next to `index.html`).
-2. Open `index.html` in a modern browser (WebGL2 required for the 3D view).
-3. From **Overview**, drop a DICOM study folder onto the window or use
-   **Choose study folder** / **Select DICOM files**.
+1. Clone or download the repository, keeping `index.html`, `src/`, and `lib/`
+   together.
+2. Open [`index.html`](index.html) in a modern desktop browser.
+3. From **Overview**, drop a DICOM study folder onto the window or choose
+   **Open study**.
 
-You bring your own DICOM data — none ships with the repo (see
-[Test data](#test-data)).
+That is the entire setup. Bring your own de-identified DICOM data—sample patient
+data is deliberately not included in this repository.
 
-## Compatibility
-
-Meridian supports Chrome 113+, Edge 113+, Firefox 115 ESR+, and Safari 16.4+
-on desktop when WebGL2 and IndexedDB are available. The automated regression
-runs in Chrome; validate the target browser and graphics policy before a
-release. Without WebGL2, 2D MPR remains available but the 3D workspace is
-disabled. See [Browser and DICOM compatibility](docs/compatibility.md) for the
-full browser matrix, import contract, known DICOM limits, and recovery behavior.
-Use the [desktop golden-path checklist](docs/golden-path-checklist.md) with
-de-identified studies for release sign-off.
-
-If folder picking misbehaves over `file://`, serve it locally instead:
+If browser folder access is restricted over `file://`, serve the same files
+locally:
 
 ```bash
 python3 -m http.server 8137 --bind 127.0.0.1
-# then open http://127.0.0.1:8137/
 ```
 
-## Features
+Then open <http://127.0.0.1:8137/>.
 
-- **Three routed workspaces** — a session overview, focused workstation-style
-  viewer, and searchable series inventory.
-  Direct links such as `#viewer` and `#series` restore the intended workspace.
-- **Series manager** — filter by description, modality, or series number; inspect
-  geometry and transfer syntax; launch any series directly into the viewer.
-- **Resizable hanging protocols** — 1×2 through 1×4 and 2×1 through 4×1
-  layouts have draggable dividers, so the clinically important plane can take
-  more space. Double-click a divider or use **Reset equal** to restore sizing.
-- **Primary acquired-series hanging** — the selected primary series now uses
-  the long edge of the workspace while companion acquisitions remain visible in
-  an aspect-aware strip; choosing a fixed grid keeps the conventional equal-tile view.
-- **Two layouts** — *MPR + 3D* (linked crosshair through one series) and
-  *Acquired series* (every series in its native plane, full resolution).
-  Cells auto-pack by aspect ratio, or switch to fixed PACS-style grids (1×1–4×4).
-- **Patient-space linking** — click any point in any series and every other
-  series jumps to it, with true localizer lines (angled acquisitions show as
-  tilted lines, like scanner scouts). Plane-colored reference lines and the
-  centre target stay crisp and screen-sized while the anatomy is zoomed.
-- **Honest reformats** — each view is tagged **ACQUIRED**, **REFORMAT**, or
-  **RENDERED**, and shows its effective pixel size, so lower through-plane
-  resolution is always visible. Oblique stacks get an angle badge.
-- **Advanced volume rendering** — half-float MIP, depth MIP, composite,
-  and surface rendering with HU-aware soft-tissue, bone, lung, vascular, and
-  layered tissue/bone transfer functions. A live histogram, custom density
-  band, adaptive refinement, crop box, oblique-aware clipping, filled MPR
-  planes, patient-axis camera views, and a maximized Volume workspace remain
-  linked to the source crosshair.
-- **Cine and quantitative review** — loop the hovered acquired stack or MPR
-  plane at 6–24 fps, and draw a slice-attached elliptical ROI for physical area,
-  mean, and standard deviation. ROI results always come from source voxels, not
-  rendered display pixels. Measurements and ROIs are saved locally in the
-  browser per DICOM study and series, then restored when the same series is
-  opened again.
-- **Windowing with context** — every DICOM VOI LUT window is exposed by name;
-  CT also adds Brain, Stroke, Subdural, Abdomen, Lung, and Bone presets.
-- **Tools** — window/level (drag or presets), mm distance measure, probe
-  readout, Gray / Inferno / Viridis / Turbo mapping, invert, L/R mirror, PNG snapshot.
-- **Fast navigation** — `Ctrl/⌘ K` opens a command palette, `Alt+1–3` switches
-  workspaces, and `F` gives the viewer a distraction-free canvas.
+## Capabilities
 
-## Supported DICOM
+### Review workspace
 
-- **Transfer syntaxes:** uncompressed (implicit/explicit VR LE, explicit VR BE),
-  RLE Lossless, JPEG Lossless (P14 & SV1), JPEG-LS, JPEG 2000, and 8-bit JPEG
-  baseline. Unsupported syntaxes are reported clearly.
-- **Pixel formats:** 8/16-bit monochrome (signed/unsigned) and color (RGB,
-  YBR_FULL / _422, planar or interleaved).
-- **Multiframe:** classic and enhanced MR/CT with per-frame geometry.
+- **Overview, Viewer, and Series workspaces** with deep links, search, a command
+  palette, and distraction-free viewing.
+- **Acquired-series and MPR + 3D layouts** with aspect-aware packing, fixed
+  PACS-style grids, linked zoom, matched physical scale, and draggable dividers.
+- **Patient-space linking** that moves every series to the same anatomical point
+  and draws true localizer lines for orthogonal, offset, and oblique acquisitions.
+- **Honest image provenance** through persistent **ACQUIRED**, **REFORMAT**, and
+  **RENDERED** labels, effective pixel size, and angle badges.
+
+### Imaging and measurement
+
+- DICOM VOI windows plus CT Brain, Stroke, Subdural, Abdomen, Lung, and Bone
+  presets.
+- Window/level, probe readout, Gray/Inferno/Viridis/Turbo maps, inversion,
+  L/R convention control, mirror, cine playback, and PNG snapshots.
+- Physical distance rulers and slice-attached elliptical ROIs reporting area,
+  mean, and standard deviation from source voxels—not display pixels.
+- Browser-local, per-series annotation persistence with portable JSON export and
+  same-series import validation.
+
+### Advanced volume rendering
+
+- Half-float MIP, depth MIP, composite, and surface rendering.
+- Soft-tissue, bone, lung, vascular, and layered tissue/bone transfer functions.
+- Live density histogram, custom density band, adaptive refinement, crop box,
+  oblique-aware clipping, filled MPR planes, and patient-axis camera views.
+- Explicit WebGL2 fallback and context-loss recovery; 2D MPR remains available
+  when 3D rendering is unavailable.
+
+## DICOM support
+
+| Area | Supported coverage |
+| --- | --- |
+| Transfer syntaxes | Implicit/explicit VR little endian, explicit VR big endian, RLE Lossless, JPEG Lossless P14 and SV1, JPEG-LS, JPEG 2000, and 8-bit JPEG baseline |
+| Pixel data | 8/16-bit signed or unsigned monochrome; RGB and YBR_FULL/_422 color; planar or interleaved samples |
+| Frame models | Classic single-frame stacks and enhanced MR/CT multiframe objects with per-frame geometry |
+| Geometry | Orthogonal and oblique stacks, multiple angled slabs, physical spacing, and patient-space cross-series localization |
+
+Unsupported transfer syntaxes and invalid image objects are reported explicitly.
+For the exact import contract, known limits, and browser matrix, see
+[Browser and DICOM compatibility](docs/compatibility.md).
 
 ## Controls
 
-| Action | How |
-|---|---|
-| Move linked crosshair | click / drag on any slice (MPR layout) |
-| Scroll slices | wheel, slider, or `↑`/`↓` (`PgUp`/`PgDn` = ±5) on hovered view |
-| Window / level | shift-drag on any slice, or header presets |
-| Probe | hover any slice — voxel position and value in the status bar |
-| Measure distance (mm) | `M`, then drag; double-click a view to clear |
-| Quantitative elliptical ROI | `R`, then drag; area, mean, and SD stay on its source slice |
-| Clear saved annotations | trash button; removes this series’ saved rulers and ROIs |
-| Cine playback | `Space` loops the hovered stack; set 6–24 fps in Display settings |
-| Invert · Colormap · Mirror | `I` / header selectors / per-view ⇋ |
-| Snapshot | save all four views as PNG |
-| 3D orbit / pan / zoom | drag · `Shift`-drag · wheel/pinch or `+`/`−` |
-| 3D presentation | render/transfer presets, filled slices, crop box, crosshair clip, patient-axis views |
-| Maximize 3D | **Expand** in the 3D controls; **Restore** or `Esc` to return |
+| Action | Control |
+| --- | --- |
+| Move the linked crosshair | Click or drag on a slice in MPR layout |
+| Navigate slices | Wheel, slider, `↑`/`↓`, or `PgUp`/`PgDn` for ±5 |
+| Window / level | `Shift`-drag or choose a header preset |
+| Zoom / pan | `Ctrl`/`⌘`-wheel or pinch · middle/`Alt`-drag |
+| Probe source values | Hover a slice |
+| Measure distance | Press `M`, then drag |
+| Draw a quantitative ROI | Press `R`, then drag |
+| Play cine | Hover a stack and press `Space` |
+| Invert grayscale | Press `I` |
+| Open the command palette | `Ctrl`/`⌘ K` |
+| Switch workspaces | `Alt+1` through `Alt+3` |
+| Enter distraction-free viewing | Press `F` |
+| Orbit / pan / zoom 3D | Drag · `Shift`-drag · wheel/pinch or `+`/`−` |
 
-An **Info** button opens patient / study / series / slicing details (thickness,
-claimed vs. measured spacing, obliquity, live slice position and angle).
+The in-app **?** panel contains the complete mouse, touch, and keyboard reference.
+
+## Architecture
+
+Meridian intentionally has no application server, runtime package installation,
+bundler, or build step.
+
+```text
+index.html   Application entry point and workstation shell
+src/         Imaging, layout, tools, persistence, and rendering subsystems
+lib/         Vendored DICOM decoders and Three.js runtime
+tests/       Dependency-free headless-Chrome regressions
+docs/        Compatibility, renderer contract, and release checklist
+```
+
+Everything needed at runtime ships in the repository and stays beside the entry
+page. This keeps offline use inspectable and makes a downloaded checkout the
+deployable artifact.
+
+## Compatibility
+
+The supported desktop baseline is Chrome 113+, Edge 113+, Firefox 115 ESR+, and
+Safari 16.4+. WebGL2 is required for the 3D workspace; IndexedDB is required for
+local annotation persistence. The automated regression runs in Chrome, so other
+target browsers and graphics policies should be validated before release.
+
+Use the [desktop golden-path checklist](docs/golden-path-checklist.md) with
+de-identified studies for release sign-off.
 
 ## Validation
 
-The browser regression has no npm dependencies. It requires Node.js 22 or
-newer, Python 3, and a `google-chrome` executable. From a clean browser profile
-it imports a generated eight-slice, de-identified CT fixture through the real
-file chooser, verifies the Viewer workstation initializes, then renders a
-synthetic calibrated CT through WebGL2, exercises advanced 3D controls and
-oblique planes, verifies cancellable import/decode preserves the working study,
-reinitializes the renderer, and forces a WebGL context loss/restoration cycle:
+The regression harness uses the real application entry point and file input from
+a clean Chrome profile. It requires Node.js 22+, Python 3, and a
+`google-chrome` executable, but no npm dependencies.
 
-```bash
-npm run test:browser
-```
+| Command | What it proves |
+| --- | --- |
+| `npm run test:browser` | Generated de-identified CT import, cancellable decoding, viewer initialization, reference geometry, annotations, WebGL2 rendering, advanced controls, and context recovery |
+| `npm run test:modality` | Lossless decoder parity, RGB/YBR conversion, multiframe expansion, memory preflight, and invalid-input recovery using locally held real DICOM fixtures |
+| `npm test` | Runs both suites in sequence |
 
-See [Advanced volume renderer](docs/volume-renderer.md) for the rendering
-contract, fallback behavior, and remaining validation work.
+The modality suite expects de-identification-reviewed objects under the
+Git-ignored `testdata/` directory and reports a skip when they are absent. A skip
+is not a decoder-coverage pass.
 
-## Contributing
-
-Every change must update [CHANGELOG.md](CHANGELOG.md) under **Unreleased**.
-This is enforced for pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for
-the required entry format, privacy rules, and validation expectations.
+See the [Advanced volume renderer](docs/volume-renderer.md) for the rendering
+contract, fallbacks, and remaining validation work.
 
 ## Test data
 
-No sample data ships with this repo. Bring your own study, or grab a public,
-de-identified dataset:
+No patient data ships with Meridian. For public, de-identified fixtures, start
+with:
 
-- [The Cancer Imaging Archive (TCIA)](https://www.cancerimagingarchive.net/) — large CT/MR/PET collections
-- [dclunie's samples](https://www.dclunie.com/images.html) — broad set of transfer syntaxes
-- [Rubo Medical samples](https://www.rubomedical.com/dicom_files/) — small, easy first files
-- [OsiriX DICOM library](https://www.osirix-viewer.com/resources/dicom-image-library/) — anatomical studies
+- [The Cancer Imaging Archive](https://www.cancerimagingarchive.net/) — large
+  CT, MR, and PET collections.
+- [dclunie's medical image samples](https://www.dclunie.com/images.html) — broad
+  transfer-syntax coverage.
+- [Rubo Medical DICOM samples](https://www.rubomedical.com/dicom_files/) — small
+  files for a quick first import.
+- [OsiriX DICOM sample library](https://www.osirix-viewer.com/resources/dicom-image-library/)
+  — varied anatomical studies.
+
+Always verify provenance and de-identification before opening or sharing a
+dataset.
+
+## Contributing
+
+Contributions are welcome. Every change must update [CHANGELOG.md](CHANGELOG.md)
+under **Unreleased**; this is enforced for pull requests. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) for privacy rules, validation expectations,
+and the required entry format.
 
 ## Disclaimer
 
-Provided for **research and educational purposes only**. **Not a medical
-device**; not cleared or certified by any regulatory body; must **not** be used
-for clinical diagnosis, treatment, or any medical purpose. You are responsible
-for complying with all applicable privacy laws (HIPAA / GDPR) when handling
-DICOM data. Provided "as is", without warranty — see [LICENSE](LICENSE).
+Meridian is provided for **research and educational purposes only**. It is
+**not a medical device**, is not cleared or certified by any regulatory body,
+and must not be used for clinical diagnosis, treatment, or any medical purpose.
+You are responsible for compliance with applicable privacy laws, including
+HIPAA and GDPR. The software is provided “as is,” without warranty.
 
 ## License
 
-[MIT](LICENSE) © Laurent Vandenaweele. Vendored libraries under `lib/` keep
-their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) © Laurent Vandenaweele. Vendored libraries retain their own
+licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

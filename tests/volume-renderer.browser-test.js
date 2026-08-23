@@ -4,10 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { launch, delay } = require("./harness.js");
 
-const root = path.resolve(__dirname, "..");
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), "meridian-chrome-"));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "meridian-dicom-"));
 
 function even(value, pad = " "){
@@ -70,111 +68,14 @@ function writeFixtureSeries(){
 }
 
 const fixtureFiles = writeFixtureSeries();
-const server = spawn("python3", ["-m", "http.server", "8137", "--bind", "127.0.0.1"], {
-  cwd: root,
-  stdio: ["ignore", "pipe", "pipe"]
-});
-const chrome = spawn("google-chrome", [
-  "--headless=new",
-  "--no-sandbox",
-  "--disable-dev-shm-usage",
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--enable-unsafe-swiftshader",
-  "--use-angle=swiftshader",
-  "--remote-debugging-port=0",
-  `--user-data-dir=${profile}`,
-  "--remote-allow-origins=*",
-  "http://127.0.0.1:8137/#viewer"
-], { stdio: ["ignore", "ignore", "pipe"] });
-
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function stop(process){
-  if (process.exitCode !== null) return;
-  await new Promise(resolve => {
-    const force = setTimeout(() => process.kill("SIGKILL"), 2000);
-    process.once("exit", () => { clearTimeout(force); resolve(); });
-    process.kill("SIGTERM");
-  });
-}
-
-function devtoolsUrl(){
-  return new Promise((resolve, reject) => {
-    let buffer = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome DevTools endpoint timed out: ${buffer}`)), 15000);
-    chrome.stderr.on("data", chunk => {
-      buffer += chunk;
-      const match = buffer.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match){ clearTimeout(timer); resolve(match[1]); }
-    });
-    chrome.once("exit", code => reject(new Error(`Chrome exited before DevTools was ready (${code})`)));
-  });
-}
-
-function cdp(wsUrl){
-  const ws = new WebSocket(wsUrl);
-  let nextId = 1;
-  const pending = new Map();
-  ws.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (!message.id) return;
-    const job = pending.get(message.id);
-    if (!job) return;
-    pending.delete(message.id);
-    if (message.error) job.reject(new Error(message.error.message));
-    else job.resolve(message.result);
-  };
-  const ready = new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error("Chrome DevTools websocket failed"));
-  });
-  return {
-    ready,
-    close: () => ws.close(),
-    send(method, params = {}, sessionId) {
-      const id = nextId++;
-      const message = { id, method, params };
-      if (sessionId) message.sessionId = sessionId;
-      ws.send(JSON.stringify(message));
-      return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-    }
-  };
-}
+let session = null;
 
 async function main(){
-  const endpoint=devtoolsUrl();
-  await delay(300);
-  const browser = cdp(await endpoint);
-  await browser.ready;
-  const { targetInfos } = await browser.send("Target.getTargets");
-  const page = targetInfos.find(target => target.type === "page");
-  assert(page, "Chrome did not create a page target");
-  const { sessionId } = await browser.send("Target.attachToTarget", { targetId:page.targetId, flatten:true });
-  await browser.send("Runtime.enable", {}, sessionId);
-  await delay(700);
+  session = await launch();
+  const { evaluate, setFiles } = session;
 
-  const evaluate = async (expression, awaitPromise = false) => {
-    const result = await browser.send("Runtime.evaluate", {
-      expression,
-      awaitPromise,
-      returnByValue:true
-    }, sessionId);
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || "Page evaluation failed");
-    return result.result.value;
-  };
-
-  // Set actual files on the real input rather than manufacturing application
-  // state. The fixture is generated per run, contains no patient data, and
-  // validates the parser, grouping, decoder, volume construction, routing, and
-  // initial renderer together from a clean browser profile.
-  const { root: documentRoot } = await browser.send("DOM.getDocument", {}, sessionId);
-  const { nodeId: fileInput } = await browser.send("DOM.querySelector", {
-    nodeId: documentRoot.nodeId,
-    selector: "#fFiles"
-  }, sessionId);
-  assert(fileInput, "the DICOM file input should exist");
-  await browser.send("DOM.setFileInputFiles", { files:fixtureFiles, nodeId:fileInput }, sessionId);
+  // The fixture is generated per run and contains no patient data.
+  await setFiles("#fFiles", fixtureFiles);
   const imported = await evaluate(`new Promise(resolve => {
     const started = performance.now();
     const poll = () => {
@@ -458,15 +359,19 @@ async function main(){
   if (!recovered.recovered) console.error("Context recovery diagnostics:", recovered);
   assert.equal(recovered.recovered, true, "WebGL context restoration should rebuild the renderer");
   const annotationFlow = await evaluate(`(async () => {
+    await resetAnnotationDB();
+    await openAnnotationDB();
     views.XY.ruler = { x0:5, y0:5, x1:15, y1:15 };
     views.XY.roi = { x0:8, y0:8, x1:18, y1:18, at:4 };
     persistAnnotations();
+    await flushPendingAnnotationWrite();
     const snap1 = annotationSnapshot();
     const payload = {
       application: "Meridian",
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
       seriesKey: ANNOTATIONS.key,
+      dimensions: [S.nx, S.ny, S.nz],
       annotations: snap1
     };
     await clearAnnotations();
@@ -474,33 +379,192 @@ async function main(){
     const file = new File([JSON.stringify(payload)], "test-annotations.json", { type:"application/json" });
     await importAnnotationsFile(file);
     const restoredSnap = annotationSnapshot();
+
+    const stableSnapshot = JSON.stringify(restoredSnap);
+    const rejected = {};
+    const tryImport = async (name, override) => {
+      const bad = structuredClone(payload);
+      override(bad);
+      await importAnnotationsFile(new File([JSON.stringify(bad)], name, { type:"application/json" }));
+      return {
+        status:$("annotationNotice").textContent,
+        visible:$("annotationNotice").classList.contains("show") && $("annotationNotice").getAttribute("role") === "status",
+        unchanged:JSON.stringify(annotationSnapshot()) === stableSnapshot
+      };
+    };
+    rejected.schema = await tryImport("wrong-schema.json", p => { p.schemaVersion = 99; });
+    rejected.series = await tryImport("wrong-series.json", p => { p.seriesKey = "another-study/another-series"; });
+    rejected.bounds = await tryImport("bad-bounds.json", p => { p.annotations.XY.ruler.x1 = views.XY.c.width; });
+    rejected.field = await tryImport("unknown-field.json", p => { p.annotations.XY.note = "not in schema"; });
+
+    views.XY.ruler = { x0:1, y0:1, x1:2, y1:2 };
+    persistAnnotations();
+    const replacement = structuredClone(payload);
+    replacement.annotations.XY.ruler = { x0:20, y0:20, x1:24, y1:24 };
+    await importAnnotationsFile(new File([JSON.stringify(replacement)], "replacement.json", { type:"application/json" }));
+    await new Promise(resolve => setTimeout(resolve, 180));
+    const committed = await annotationRecord(ANNOTATIONS.key);
+
+    await resetAnnotationDB();
+    const newer = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("series")) req.result.createObjectStore("series", { keyPath:"key" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = newer.transaction("series", "readwrite");
+      tx.objectStore("series").put({ key:"sentinel", version:2, annotations:{} });
+      tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+    });
+    newer.close();
+    let newerVersionRejected = false;
+    try { await openAnnotationDB(); } catch (error) { newerVersionRejected = error?.name === "VersionError"; }
+    const preserved = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, 2);
+      req.onsuccess = () => {
+        const db = req.result, tx = db.transaction("series", "readonly"), get = tx.objectStore("series").get("sentinel");
+        get.onsuccess = () => { const found = !!get.result; db.close(); resolve(found); };
+        get.onerror = () => { db.close(); reject(get.error); };
+      };
+      req.onerror = () => reject(req.error);
+    });
+    // A reset blocked by another connection must not report failure while the
+    // delete still lands. Hold a second connection open, confirm the reset is
+    // still pending, then release it and confirm the reset resolves.
+    await resetAnnotationDB();
+    const blocker = await new Promise((resolve, reject) => {
+      const req = indexedDB.open(ANNOTATION_DB_NAME, ANNOTATION_SCHEMA_VERSION);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("series")) req.result.createObjectStore("series", { keyPath:"key" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    let blockedOutcome = "pending";
+    const blockedReset = resetAnnotationDB().then(() => { blockedOutcome = "resolved"; }, () => { blockedOutcome = "rejected"; });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const blockedStayedPending = blockedOutcome === "pending";
+    blocker.close();
+    await blockedReset;
+    const blockedResolvedAfterRelease = blockedOutcome === "resolved";
+
     await resetAnnotationDB();
     const dbOk = await openAnnotationDB().then(() => true).catch(() => false);
-    return { snap1HasRuler:!!snap1.XY?.ruler, emptyIsCleared:!emptySnap.XY?.ruler, restoredHasRuler:!!restoredSnap.XY?.ruler, dbOk };
+    return {
+      snap1HasRuler:!!snap1.XY?.ruler,
+      emptyIsCleared:!emptySnap.XY?.ruler,
+      restoredHasRuler:!!restoredSnap.XY?.ruler,
+      rejectsInvalid:Object.values(rejected).every(r => r.status.startsWith("Import annotations failed:") && r.visible && r.unchanged),
+      staleWriteDidNotWin:committed?.annotations?.XY?.ruler?.x0 === 20,
+      newerVersionRejected,
+      newerDataPreserved:preserved,
+      blockedStayedPending,
+      blockedResolvedAfterRelease,
+      dbOk
+    };
   })()`, true);
   assert.equal(annotationFlow.snap1HasRuler, true, "annotation snapshot should capture active ruler");
   assert.equal(annotationFlow.emptyIsCleared, true, "clearAnnotations should clear views");
   assert.equal(annotationFlow.restoredHasRuler, true, "importAnnotationsFile should restore rulers");
+  assert.equal(annotationFlow.rejectsInvalid, true, "annotation import should reject incompatible or malformed geometry without changing the view");
+  assert.equal(annotationFlow.staleWriteDidNotWin, true, "a pending debounced write must not overwrite an imported annotation");
+  assert.equal(annotationFlow.newerVersionRejected, true, "an older app should fail closed on a newer annotation database");
+  assert.equal(annotationFlow.newerDataPreserved, true, "a database-open error must not delete existing annotations");
+  assert.equal(annotationFlow.blockedStayedPending, true,
+    "a reset blocked by another connection must keep waiting, not report a failure the delete then contradicts");
+  assert.equal(annotationFlow.blockedResolvedAfterRelease, true,
+    "a blocked reset should resolve once the other connection closes");
   assert.equal(annotationFlow.dbOk, true, "resetAnnotationDB should recreate clean IndexedDB store");
+
+  // VOI conformance (DICOM PS3.3 C.11.2.1.2 linear VOI LUT) — math review finding A4.
+  // Exercises the real lut() against the spec formula directly, incl. the shipped
+  // CT stroke preset (ww=8) where the pre-fix ramp was off by ~27 gray levels.
+  const voiConformance = await evaluate(`(() => {
+    const cases = [
+      {x:34, wc:32, ww:8},       // shipped CT stroke preset, mid-ramp (math review A4: 191 vs 219)
+      {x:24, wc:32, ww:8},       // same narrow ramp, low tail
+      {x:40, wc:32, ww:8},       // same narrow ramp, high tail
+      {x:-1000, wc:50, ww:4000}, // wide window, low tail
+      {x:1200, wc:50, ww:4000}   // wide window, high tail
+    ];
+    const prior = { slope:S.slope, intercept:S.intercept, wc:S.wc, ww:S.ww, invert:S.invert };
+    S.slope = 1; S.intercept = 0; S.invert = false;
+    const out = cases.map(({x, wc, ww}) => {
+      S.wc = wc; S.ww = ww;
+      const g = lut()(x);
+      const expected = Math.max(0, Math.min(255, ((x - (wc - 0.5)) / (ww - 1) + 0.5) * 255));
+      return { x, wc, ww, g, expected, diff:Math.abs(g - expected) };
+    });
+    Object.assign(S, prior);
+    return out;
+  })()`);
+  for (const c of voiConformance) assert(c.diff <= 1,
+    `lut() should match the DICOM linear VOI ramp within 1 gray level at x=${c.x} wc=${c.wc} ww=${c.ww} (got ${c.g}, expected ${c.expected})`);
+
+  // 2D/3D colormap parity (math review A7): the shader must sample the exact same
+  // 256-entry CPU tables mpr-views.js uses for 2D MPR (COLOR_TABLES), not a duplicated
+  // in-shader fit, so INFERNO/VIRIDIS/TURBO agree pixel-for-pixel between the two views.
+  const cmapParity = await evaluate(`(() => {
+    const bytes = R3.diagnostics().cmapTexture; // actual bytes uploaded to u_cmapTex
+    const tSamples = [0, 1, 17, 64, 128, 191, 254, 255];
+    const out = [];
+    for (let c = 1; c < COLOR_TABLES.length; c++){
+      const table = COLOR_TABLES[c];
+      for (const t of tSamples){
+        const texOff = (c*256+t)*4, tabOff = t*3;
+        out.push({
+          cmap: c, t,
+          tex: [bytes[texOff], bytes[texOff+1], bytes[texOff+2]],
+          table: [table[tabOff], table[tabOff+1], table[tabOff+2]]
+        });
+      }
+    }
+    return out;
+  })()`);
+  for (const s of cmapParity) assert.deepEqual(s.tex, s.table,
+    `3D colormap texture should be byte-identical to 2D COLOR_TABLES[${s.cmap}] at t=${s.t} (got ${JSON.stringify(s.tex)}, expected ${JSON.stringify(s.table)})`);
+
+  // Proxy box filter (math review A6): the ds>1 downsampling path is never taken by
+  // this small fixture (diagnostics.downsample === 1 is asserted above), so exercise
+  // the extracted volumeProxyBoxAvg directly — interior box, edge-clamped partial
+  // boxes, and the ds=1 identity — on a 3×3×3 ramp volume where every mean is exact.
+  const boxAvg = await evaluate(`(() => {
+    const nx = 3, ny = 3, nz = 3, vol = new Int16Array(27);
+    for (let i = 0; i < 27; i++) vol[i] = i;            // vol[x + 3y + 9z] = x + 3y + 9z
+    const mean = ids => ids.reduce((a, b) => a + b, 0) / ids.length;
+    return [
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 0, 0, 0),   // full 2×2×2 interior box
+        expected: mean([0,1,3,4,9,10,12,13]) },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 1, 0, 0),   // clamped in x: 1×2×2
+        expected: mean([2,5,11,14]) },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 2, 1, 1, 1),   // corner: single voxel 26
+        expected: 26 },
+      { got: volumeProxyBoxAvg(vol, nx, ny, nz, 1, 2, 1, 0),   // ds=1 identity
+        expected: vol[2 + 3*1 + 9*0] }
+    ];
+  })()`);
+  for (const c of boxAvg) assert.equal(c.got, c.expected,
+    `volumeProxyBoxAvg should box-average with edge clamping (got ${c.got}, expected ${c.expected})`);
 
   const screenshotPath=process.argv[2];
   if (screenshotPath){
     await evaluate('toggleVolumeMax(true);set3DToolsOpen(true);toggleCropPanel(true)');
     await delay(200);
-    await browser.send("Page.enable", {}, sessionId);
-    const shot=await browser.send("Page.captureScreenshot", {format:"png"}, sessionId);
+    await session.send("Page.enable", {});
+    const shot=await session.send("Page.captureScreenshot", {format:"png"});
     fs.writeFileSync(screenshotPath,Buffer.from(shot.data,"base64"));
   }
-  browser.close();
-  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, and WebGL recovery");
+  session.close();
+  console.log("PASS DICOM import/cancellation, reference geometry matrix, retained overlays, workstation render, advanced controls, WebGL recovery, VOI conformance, 2D/3D colormap parity, and proxy box filtering");
 }
 
 main().catch(error => {
   console.error(error.stack || error);
   process.exitCode = 1;
 }).finally(async () => {
-  await Promise.all([stop(chrome), stop(server)]);
-  // Chrome can finish a profile-file write just after its process exits.
-  fs.rmSync(profile, { recursive:true, force:true, maxRetries:3, retryDelay:100 });
+  await session?.dispose();
   fs.rmSync(fixture, { recursive:true, force:true, maxRetries:3, retryDelay:100 });
 });

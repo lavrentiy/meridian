@@ -20,11 +20,35 @@ section only when cutting a release.
 
 ### Added
 
+- Added a non-uniform slice-spacing warning (2026-08-22): gaps deviating more
+  than 10% from their slab's median raise an orange `≠ SPACING` badge with the
+  measured range, and duplicate-position stacks that force the 1 mm spacing
+  fallback are badged instead of silent. Multi-slab boundary jumps are excluded
+  so disc-angled series do not false-positive.
+- Added multi-echo series splitting (2026-08-22): echoes sharing one
+  SeriesInstanceUID (Echo Numbers, Echo Time fallback) now become separate
+  series with correct slice counts and spacing, echo-labelled descriptions and
+  tabs, and separate annotation records. Single-echo series keep their exact
+  previous naming and annotation keys. The geometry regression covers
+  missing-slice, dual-echo, and untagged duplicate-position fixtures.
+- Added tilted-gantry detection (2026-08-22): a stack whose slice origins drift
+  in-plane despite a single shared orientation now uses per-slice geometry
+  instead of a silently sheared rigid grid, shows a `SHEARED STACK` badge with
+  the measured drift, and disables the straightened-spine reformat (non-rigid
+  geometry). New `test:geometry` browser regression covers a synthetic
+  gantry-tilted fixture and an undrifted control.
+- Added a VOI conformance check to the browser regression: `lut()` is asserted
+  against the DICOM PS3.3 C.11.2.1.2 linear formula, including the narrow
+  CT stroke window.
+- Added a full math review of geometry, reformats, windowing, CPR, and the
+  raycaster in `docs/math-review-2026-08-22.md`, with ranked findings and
+  proposed advancements.
+
 - Added portable JSON annotation export (`exportAnnotations`) and file import
   (`importAnnotationsFile`) for moving ruler measurements and ROI statistics
   between workstations or browser sessions.
-- Added versioned (v1) schema validation, IndexedDB corruption recovery, and database
-  reset (`resetAnnotationDB`) for browser annotation persistence.
+- Added versioned (v1) schema validation, non-destructive IndexedDB error handling,
+  and an explicit database reset (`resetAnnotationDB`) for browser annotation persistence.
 - Introduced the **Advanced Volume** workspace with maximized viewing, patient-
   axis camera presets, keyboard navigation, shift-drag panning, six-sided crop
   controls, filled MPR planes, and oblique-aware clipping.
@@ -47,6 +71,14 @@ section only when cutting a release.
   image bounds, mirrored coordinate round trips, analytical oblique and offset
   plane intersections, per-slice multi-slab origins, near-parallel suppression,
   retained SVG nodes, redraw coalescing, and snapshot style parity.
+- Added a modality-breadth browser regression (`npm run test:modality`) that
+  drives real DICOM objects through the file input: four lossless transfer
+  syntaxes are asserted bit-identical to the uncompressed reference, RGB and
+  YBR_FULL_422 objects are checked for chroma and opaque RGBA, a multiframe
+  object is checked for frame expansion, five invalid inputs are refused with
+  the active study intact, and whole-study preflight is exercised against real
+  series geometry. The suite skips with an explicit message when the locally
+  held study set is absent, so a clean checkout still passes.
 - Added this retrospective changelog, mandatory contributor guidance, a pull-
   request checklist, and an automated pull-request changelog check.
 
@@ -70,6 +102,34 @@ section only when cutting a release.
 
 ### Fixed
 
+- The downsampled 3D rendering proxy now box-averages each source region
+  instead of nearest-voxel decimation, so thin bright structures no longer
+  alias or vanish when a volume exceeds the texture budget (2026-08-22).
+- The 3D shader now samples the same 256-entry colormap tables as 2D MPR
+  (byte-identical, asserted in the browser regression), replacing its own
+  coarser viridis/turbo approximations (2026-08-22).
+- Display windowing now follows the exact DICOM linear VOI function
+  (`ww-1` slope, `wc-0.5` center) in the MPR LUT, acquired-series cells, and
+  the 3D window normalization; narrow windows (e.g. CT stroke, W 8) previously
+  deviated by up to ~27 gray levels mid-ramp (2026-08-22).
+- Straightened-spine cross frames now fix the anterior–posterior sign once at
+  the top of the curve instead of per station, preventing a mid-column mirror
+  flip on strongly curved centerlines (2026-08-22).
+- The 3D raycaster guards against NaN box intersections on exactly
+  axis-parallel rays, and the depth-cued MIP includes the ray jitter offset in
+  its depth estimate (2026-08-22).
+- Stopped an annotation-storage reset from reporting failure while still
+  deleting the database. A `blocked` event is transient — the delete request
+  stays pending and completes once the other connection closes — so it is now
+  waited on rather than treated as an error. Closing the database also
+  invalidates any open still in flight, which previously installed an orphan
+  connection that blocked the next reset.
+- Made annotation storage fail closed: database-open errors no longer trigger
+  destructive recovery, writes now resolve only after their IndexedDB transaction
+  commits, and clear/import operations cannot be overwritten by a stale debounced
+  save. Portable imports now reject the wrong DICOM series, unsupported schemas,
+  unexpected fields, oversized files, and out-of-bounds measurement geometry;
+  results and storage failures now appear in a visible accessible notification.
 - Prevented pointer, wheel, and keyboard handlers from accumulating when a
   series rebuilds the 3D renderer.
 - Reworked WebGL context recovery so the restoration listener survives context
@@ -85,12 +145,25 @@ section only when cutting a release.
 
 ### Maintenance
 
-- Split the `index.html` inline script into nine files under `src/`:
-  `app-shell.js`, `windowing.js`, `mpr-views.js`, `oblique-mpr.js`,
-  `viewport.js`, `tools.js`, `spine-cpr.js`, `study-layout.js`, and
-  `advanced-volume.js`. `index.html` drops from 4,866 to 1,025 lines and its
-  remaining inline script from 4,124 to about 270 — volume state, the
-  transfer-syntax tables, the info panel, and the deep-link bootstrap. The
+- Reworked the GitHub README around a stronger project masthead, screenshot-led
+  introduction, scannable capability and DICOM-support sections, architecture
+  overview, and concise validation matrix while keeping safety limits prominent.
+- Extracted the headless-Chrome launch, DevTools attach, page evaluation, and
+  file-input helpers into `tests/harness.js`, shared by both browser
+  regressions. `npm test` now runs the synthetic suite and the modality suite.
+- Stopped a leftover temporary Chrome profile from failing an otherwise passing
+  test run; cleanup now warns instead of throwing `ENOTEMPTY`. Added an optional
+  window size to the test harness.
+- Recorded the modality-breadth run in the golden-path checklist, closing the
+  compressed, color, multiframe, and invalid-input rows of the study set. CT and
+  a near-limit large study remain uncovered, and the run was again on software
+  WebGL2, so the per-GPU rows stay open.
+- Split the `index.html` inline script into ten files under `src/`:
+  `annotations.js`, `app-shell.js`, `windowing.js`, `mpr-views.js`,
+  `oblique-mpr.js`, `viewport.js`, `tools.js`, `spine-cpr.js`, `study-layout.js`,
+  and `advanced-volume.js`. `index.html` drops from 4,866 to 882 lines and its
+  remaining inline script from 4,124 to 124 — volume state, the transfer-syntax
+  tables, the info panel, and the deep-link bootstrap. The
   extracted files are classic scripts loaded in the sections' original order, so
   the app keeps its shared global scope, needs no build step or bundler, and
   still opens directly from `file://`. Contributors must now keep `src/` beside

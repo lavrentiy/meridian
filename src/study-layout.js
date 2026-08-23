@@ -228,7 +228,12 @@ async function buildStudyCells(){
     const tmax = Math.max(...V.sliceTilt), tmin = Math.min(...V.sliceTilt);
     const multi = V.slabSegs.length > 1;
     const angBadge = tmax < 1 ? "" : multi ? `<em class="obl">∠${fmtDeg(tmin)}–${fmtDeg(tmax)}</em>` : oblBadge(tmax);
-    const contrast = it => (it.entry.desc.match(/T1|T2|STIR|TIRM|FLAIR|PD|DWI|Myelo/i) || [it.entry.tag])[0];
+    // The echoes of one dual-echo series share a series number AND a contrast
+    // token, so the tag cannot separate them — the echo label is what does.
+    const contrast = it => {
+      const token = (it.entry.desc.match(/T1|T2|STIR|TIRM|FLAIR|PD|DWI|Myelo/i) || [it.entry.tag])[0];
+      return it.entry.echoSplit ? `${token} ${it.entry.echoLabel}` : token;
+    };
     // Tab labels: the coarse contrast token (T1/T2/…), but when several variants
     // share the same token (e.g. multiple T1 acquisitions) it alone is useless —
     // disambiguate those by appending the series tag so every tab is distinct.
@@ -265,7 +270,7 @@ async function buildStudyCells(){
       // follow the shared patient-space point
       if (STUDY.P) st.iz = clamp(Math.round(patToVox(V, STUDY.P)[2]), V.nz-1);
       st.curNrm = V.sliceNrm ? V.sliceNrm[st.iz] : V.nrm; // this slice's actual normal
-      const lo = cu.wc - cu.ww/2, inv = 255/cu.ww;
+      const { lo, inv } = voiRamp(cu.wc, cu.ww);
       const base = st.iz*V.nx*V.ny, n = V.nx*V.ny;
       if (cV.volC) img.data.set(cV.volC.subarray(base*4, (base+n)*4)); // color: as-is
       else { const put = pixelWriter(img.data);
