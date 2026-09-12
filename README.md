@@ -23,7 +23,7 @@
 </div>
 
 > [!WARNING]
-> **For research and education only — not a medical device.** Meridian is not
+> **For research and education only --- not a medical device.** Meridian is not
 > cleared or certified for clinical or diagnostic use. See the
 > [full disclaimer](#disclaimer).
 
