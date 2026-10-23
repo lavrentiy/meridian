@@ -533,7 +533,7 @@ async function loadFiles(files){
    decodeFrame allocates any pixel volume. Parsed datasets retain their source
    byte arrays, and the acquired-series workspace can decode/cache every selected
    series, so checking only the series first opened is not enough. The estimate
-   includes those input bytes, the Int16/RGBA decoded representation, and both
+   includes those input bytes, the 16-bit/RGBA decoded representation, and both
    the CPU staging and GPU copy of a bounded 16-bit rendering proxy. */
 function fmtBytes(bytes){
   const units = ["B", "KB", "MB", "GB"];
@@ -549,7 +549,7 @@ function studyMemoryPreflight(groups, inputBytes=0, deviceMemory=navigator.devic
     const d = slices[0].ds;
     const nx = d.uint16("x00280011") || 0, ny = d.uint16("x00280010") || 0, nz = slices.length;
     const color = (d.uint16("x00280002") || 1) >= 3;
-    // Meridian always keeps a signed 16-bit luminance volume; color also keeps RGBA.
+    // Meridian keeps a 16-bit scalar volume; color also keeps RGBA.
     const voxelBytes = color ? 6 : 2, voxels = nx * ny * nz;
     const decoded = voxels * voxelBytes;
     // Assume a conservative 2048 3D texture edge until WebGL exposes the actual
@@ -593,6 +593,7 @@ async function activateSeries(idx, seriesList, job, replaceStudy=false){
     signal:job.controller.signal,
     onProgress:(done, total) => loadStatus(job, `DECODING ${entry.tag} ${progressBar(done/total)} ${done}/${total}`)
   });
+  await flushPendingAnnotationWrite();
   assertLoadActive(job);
 
   // Decode into a staged volume first. Cancellation and codec errors therefore
@@ -609,8 +610,11 @@ async function activateSeries(idx, seriesList, job, replaceStudy=false){
   S.curIdx = idx;
   press($("invert"), S.invert);
   initViews();
-  await restoreAnnotations(entry);
-  drawAll();
+  const restored = await restoreAnnotations(entry);
+  // A failed replacement can leave this volume active. Draw its restored
+  // measurements even then, but never dismiss a newer import/error panel.
+  if (!restored.stale) drawAll();
+  assertLoadActive(job);
   if (S.volC && S.roi) setROI(false);
   $("drop").classList.add("hide");
   $("wl").classList.add("show");
@@ -787,8 +791,8 @@ async function decodeVolume(series, ts, options={}){
   // the VR is US or SS depending on Pixel Representation, and implicit-VR files
   // declare no VR at all — so take the raw two bytes in the pixel representation's
   // signedness, and fall back to the text form for files that write it as a string.
-  // The result is coerced through Int16 exactly as the decoded voxels are below,
-  // so the comparison in autoWindowOf happens in the volume's stored domain.
+  // Keep the source signedness, including unsigned padding above 32767, so the
+  // comparison in autoWindowOf happens in the volume's stored domain.
   const padTag = tag => {
     const el = d0.elements?.[tag];
     if (!el) return null;
@@ -797,7 +801,7 @@ async function decodeVolume(series, ts, options={}){
     if (!Number.isFinite(raw)){
       try { raw = parseFloat(d0.string(tag)); } catch { raw = null; }
     }
-    return Number.isFinite(raw) ? (raw << 16 >> 16) : null;
+    return Number.isFinite(raw) ? raw : null;
   };
   const padValue = padTag("x00280120");
   const padLimit = padValue === null ? null : padTag("x00280121");
@@ -923,7 +927,9 @@ async function decodeVolume(series, ts, options={}){
   const nx = cols, ny = rows, nz = series.length;
   const guardMB = nx*ny*nz*(rgb ? 6 : 2) / 1048576;
   if (guardMB > 900) throw new Error(`Volume too large for the browser (${guardMB|0} MB).`);
-  const vol = new Int16Array(nx*ny*nz);
+  // Preserve the entire source range. Copying Uint16 samples into Int16 wraps
+  // values above 32767 and makes pixels disagree with minV/maxV and measurements.
+  const vol = signed ? new Int16Array(nx*ny*nz) : new Uint16Array(nx*ny*nz);
   const volC = rgb ? new Uint8ClampedArray(nx*ny*nz*4) : null;
   let minV = Infinity, maxV = -Infinity;
   const fmeta = { rows, cols, bitsAlloc, signed, samples, planar, photo };

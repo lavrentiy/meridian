@@ -1,8 +1,8 @@
 ---
 project: "meridian"
 status: active
-current_sprint: "Reference Geometry & Viewer Overlay Hardening"
-last_updated: "2026-08-16"
+current_sprint: "Desktop Release Validation"
+last_updated: "2026-10-05"
 manager: "AGY-Orchestrator"
 active_locks: []
 ---
@@ -13,7 +13,45 @@ Meridian is currently a local-first browser workstation for research and
 education. The roadmap below keeps the existing browser experience as the
 reference implementation and treats Android as a final delivery milestone.
 
-## Current sprint: Reference Geometry & Viewer Overlay Hardening
+## Current status — 2026-10-05
+
+The audit repair pass is complete locally. Desktop release sign-off remains
+open; the implementation history below does not supersede these pending gates.
+
+Completed in this pass:
+
+- [x] Preserve unsigned 16-bit values through decoding, padding-aware windowing,
+  measurements, and straightened-spine reformats.
+- [x] Bind asynchronous annotation restore, clear, and import to the owning
+  series activation; save pending edits before switching and preserve visible
+  restored measurements when a replacement import fails.
+- [x] Add eight synthetic integrity regression scenarios and a GitHub browser
+  test workflow; align README and contributor guidance with all five suites.
+- [x] Run all five suites successfully, including the locally held modality
+  fixtures. Re-run browser and integrity suites after the final redraw fix;
+  both pass. Environment: Node 22.22.1, Chrome 153.0.8010.52, Python 3.14.4,
+  Linux, SwiftShader software WebGL2. Syntax and whitespace checks pass.
+
+Remaining desktop release work:
+
+- [ ] Record representative de-identified CT and near-limit large-study
+  results in [`docs/golden-path-checklist.md`](docs/golden-path-checklist.md),
+  including load time and peak-memory measurements. Synthetic CT coverage does
+  not close these real-study gates.
+- [ ] Record clean-checkout browser/OS/hardware-GPU results for the declared
+  support matrix, or explicitly narrow the support claim to verified targets.
+- [ ] Complete human visual/overlay sign-off and observe a cold-user workflow:
+  import → inspect → measure → export → reopen and restore annotations.
+- [ ] Verify the new GitHub workflow after the changes are committed and pushed.
+  It has been checked locally but has not run remotely. Private modality
+  fixtures are absent in CI; its explicit skip is not decoder coverage.
+- [ ] Complete the accessibility/localization checks and versioned offline
+  release bundle with known issues described in gate 5 below.
+
+The repair changes are saved in the working tree, uncommitted and unpushed as of
+this session. Android remains a later milestone after the relevant gates pass.
+
+## Reference Geometry & Viewer Overlay Hardening
 
 Make crosshairs and plane-colored reference/localizer lines spatially exact and
 visually stable across letterboxed layouts, true physical scale, zoom/pan,

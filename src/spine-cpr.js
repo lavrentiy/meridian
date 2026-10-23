@@ -219,7 +219,8 @@ function buildCPR(){
     U.push(u); V.push(v);
   }
   const R = 45, nu = 2*R + 1, nv = 2*R + 1;
-  const vol = new Int16Array(nu*nv*ns);
+  // The straightened volume must retain the source's signed/unsigned range.
+  const vol = new S.vol.constructor(nu*nv*ns);
   let o = 0;
   for (let s = 0; s < ns; s++){
     const c = C[s], uu = U[s], vv = V[s];

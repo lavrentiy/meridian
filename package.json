@@ -2,10 +2,11 @@
   "name": "meridian",
   "private": true,
   "scripts": {
-    "test": "npm run test:browser && npm run test:geometry && npm run test:modality && npm run test:onboarding",
+    "test": "npm run test:browser && npm run test:geometry && npm run test:modality && npm run test:onboarding && npm run test:integrity",
     "test:browser": "node tests/volume-renderer.browser-test.js",
     "test:geometry": "node tests/gantry-tilt.browser-test.js",
     "test:modality": "node tests/modality-breadth.browser-test.js",
-    "test:onboarding": "node tests/onboarding.browser-test.js"
+    "test:onboarding": "node tests/onboarding.browser-test.js",
+    "test:integrity": "node tests/data-integrity.browser-test.js"
   }
 }

@@ -158,18 +158,24 @@ de-identified studies for release sign-off.
 ## Validation
 
 The regression harness uses the real application entry point and file input from
-a clean Chrome profile. It requires Node.js 22+, Python 3, and a
-`google-chrome` executable, but no npm dependencies.
+a clean Chrome profile with SwiftShader software rendering. It requires Node.js
+22+, Python 3, and a `google-chrome` executable, but no npm dependencies.
 
-| Command | What it proves |
+| Command | Regression coverage |
 | --- | --- |
 | `npm run test:browser` | Generated de-identified CT import, cancellable decoding, viewer initialization, reference geometry, annotations, WebGL2 rendering, advanced controls, and context recovery |
+| `npm run test:geometry` | Generated gantry-tilt, irregular slice-spacing, and multi-echo fixtures with geometry warnings and ordinary-stack controls |
 | `npm run test:modality` | Lossless decoder parity, RGB/YBR conversion, multiframe expansion, memory preflight, and invalid-input recovery using locally held real DICOM fixtures |
-| `npm test` | Runs both suites in sequence |
+| `npm run test:onboarding` | Demo-study loading through the empty state, acquired-grid shear indicators, and slice-gap range reporting |
+| `npm run test:integrity` | Unsigned pixel values above 32767 and annotation ownership across asynchronous series switches |
+| `npm test` | Runs all five suites in sequence |
 
 The modality suite expects de-identification-reviewed objects under the
 Git-ignored `testdata/` directory and reports a skip when they are absent. A skip
-is not a decoder-coverage pass.
+is not a decoder-coverage pass. GitHub CI runs `npm test` on a clean checkout,
+where those private fixtures are absent, and makes that coverage gap explicit in
+the job log and summary. Automated results cover Chrome with SwiftShader; they
+do not establish hardware-GPU or cross-browser validation.
 
 See the [Advanced volume renderer](docs/volume-renderer.md) for the rendering
 contract, fallbacks, and remaining validation work.

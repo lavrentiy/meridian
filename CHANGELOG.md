@@ -114,6 +114,14 @@ section only when cutting a release.
 
 ### Fixed
 
+- Preserve unsigned 16-bit pixel values above 32767 in decoded volumes and
+  straightened-spine reformats, including unsigned padding used by auto-windowing.
+  Source values, measurements, display windows, and volume extrema now agree.
+- Keep delayed annotation restore, clear, and import operations bound to the
+  series activation that started them. Superseded loads cannot replace the
+  current series' measurements or finish its viewer transition; pending edits
+  are flushed before switching volumes.
+
 - The automatic window now excludes Pixel Padding Value (and Pixel Padding
   Range Limit) voxels and uses symmetric 0.5/99.5 percentiles, so studies that
   pad outside the reconstruction circle no longer open with a window several
@@ -160,6 +168,14 @@ section only when cutting a release.
   or dead 3D canvas.
 
 ### Maintenance
+
+- Record the completed audit repair pass and outstanding desktop release gates
+  in the roadmap, including local verification and pending hosted CI sign-off.
+- Add a synthetic data-integrity browser suite covering unsigned/signed pixel
+  boundaries, reformats, ROI values, padding, and delayed annotation operations.
+- Run the five browser suites in GitHub CI and update validation documentation.
+  CI explicitly reports missing private modality fixtures as a coverage gap;
+  Chrome/SwiftShader results do not imply hardware-GPU or cross-browser sign-off.
 
 - Reworked the GitHub README around a stronger project masthead, screenshot-led
   introduction, scannable capability and DICOM-support sections, architecture

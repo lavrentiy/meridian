@@ -23,19 +23,34 @@ change set; the repository's pull-request check rejects branches that omit it.
 
 ## Validation
 
-For volume-renderer or application-shell changes, run:
+For application changes, run:
 
 ```bash
 npm test
 ```
 
-That runs two browser regressions. `test:browser` is self-contained: it
-generates its own de-identified CT fixture. `test:modality` needs real DICOM
-objects — compressed, color, multiframe, and invalid — under a Git-ignored
-`testdata/` directory, and skips with an explicit message when they are absent.
-A skip is not a pass; bring the study set locally before claiming decoder
-coverage. Both require Node.js 22 or newer, Python 3, and a `google-chrome`
-executable; neither installs npm packages.
+That runs five browser regression suites in sequence:
+
+| Command | Regression coverage |
+| --- | --- |
+| `npm run test:browser` | Generated CT import, viewer and annotations, WebGL2 controls and context recovery |
+| `npm run test:geometry` | Gantry tilt, irregular slice spacing, and multi-echo separation |
+| `npm run test:modality` | Real-fixture decoder parity, color, multiframe, memory preflight, and invalid-input recovery |
+| `npm run test:onboarding` | Demo loading, acquired-grid shear indicators, and slice-gap range reporting |
+| `npm run test:integrity` | Unsigned pixel range and annotation ownership during asynchronous series switches |
+
+All require Node.js 22 or newer, Python 3, and a `google-chrome` executable;
+no npm packages need to be installed. The browser harness uses a clean profile
+and SwiftShader software rendering. These checks do not establish hardware-GPU
+or cross-browser validation.
+
+The browser, geometry, onboarding, and integrity suites are self-contained.
+`test:modality` needs de-identification-reviewed DICOM objects under the
+Git-ignored `testdata/` directory (`REF`, `JPLL`, `JLS`, `J2K`, `RLE`, `RGB`,
+and `MF`; see the suite header for the fixture contract). It skips explicitly
+when fixtures are absent, as on a clean GitHub CI checkout. A successful CI job
+with that skip does not establish decoder coverage; run the suite locally with
+the study set before claiming it.
 
 Also open a representative de-identified study when the change touches decoding,
 geometry, measurements, persistence, or rendering. Never add private test data to

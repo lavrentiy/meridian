@@ -9,7 +9,7 @@ const ANNOTATION_DB_NAME = "meridian-annotations";
 const ANNOTATION_SCHEMA_VERSION = 1;
 const ANNOTATION_FILE_LIMIT = 1024 * 1024;
 const ANNOTATION_PLANES = ["XY", "XZ", "YZ"];
-const ANNOTATIONS = { db:null, opening:null, key:"", writeTimer:0, pending:null, revision:0, epoch:0 };
+const ANNOTATIONS = { db:null, opening:null, key:"", writeTimer:0, pending:null, revision:0, epoch:0, session:0 };
 let annotationNoticeTimer = 0;
 
 function annotationNotice(message, error=false){
@@ -225,11 +225,27 @@ function checkedAnnotationSet(input, strict=false){
   return { annotations, count, invalid };
 }
 
+// A series UID alone cannot distinguish A → B → A. Every activation owns a
+// session; edits/clear/import advance revision so late reads cannot undo them.
+function annotationContext(){
+  return { key:ANNOTATIONS.key, session:ANNOTATIONS.session, revision:ANNOTATIONS.revision };
+}
+function annotationContextIsCurrent(context){
+  return context.key === ANNOTATIONS.key && context.session === ANNOTATIONS.session &&
+    context.revision === ANNOTATIONS.revision;
+}
+
 async function restoreAnnotations(entry){
+  ANNOTATIONS.session++;
   ANNOTATIONS.key = annotationKey(entry);
+  const context = annotationContext();
+  // A newer import may fail without replacing this volume. Ownership follows
+  // committed activations, so that surviving series can still finish restoring.
+  const current = () => annotationContextIsCurrent(context);
   applyAnnotationSnapshot({});
   try {
-    const record = await annotationRecord(ANNOTATIONS.key);
+    const record = await annotationRecord(context.key);
+    if (!current()) return { count:0, error:null, stale:true };
     if (!record) { syncAnnotationButton(); return { count:0, error:null }; }
     if (record.version !== ANNOTATION_SCHEMA_VERSION)
       throw new Error(`Unsupported saved annotation version ${record.version ?? "unknown"}.`);
@@ -240,6 +256,7 @@ async function restoreAnnotations(entry){
     syncAnnotationButton();
     return { count:checked.count, error:null };
   } catch (error) {
+    if (!current()) return { count:0, error:null, stale:true };
     console.warn("Could not restore annotations", error);
     annotationNotice("Saved annotations are unavailable; Meridian preserved the existing database.", true);
     syncAnnotationButton();
@@ -249,12 +266,15 @@ async function restoreAnnotations(entry){
 
 async function clearAnnotations(){
   cancelPendingAnnotationWrite();
+  const context = annotationContext();
   try {
-    await writeAnnotations(ANNOTATIONS.key, {});
+    await writeAnnotations(context.key, {});
+    if (!annotationContextIsCurrent(context)) return;
     applyAnnotationSnapshot({});
     syncAnnotationButton(); drawAll();
     annotationNotice("Cleared saved annotations for this series.");
   } catch (error) {
+    if (!annotationContextIsCurrent(context)) return;
     console.error(error);
     annotationNotice("Could not clear saved annotations; the existing record was preserved.", true);
   }
@@ -298,19 +318,26 @@ function validateAnnotationImport(data){
 
 async function importAnnotationsFile(file){
   if (!file) return;
+  let context = annotationContext();
   try {
     if (file.size > ANNOTATION_FILE_LIMIT) throw new Error("Annotation file is unexpectedly large (limit: 1 MB).");
     await flushPendingAnnotationWrite();
-    const checked = validateAnnotationImport(JSON.parse(await file.text()));
+    if (!annotationContextIsCurrent(context)) return;
+    const text = await file.text();
+    if (!annotationContextIsCurrent(context)) return;
+    const checked = validateAnnotationImport(JSON.parse(text));
     const merged = annotationSnapshot();
     for (const k of ANNOTATION_PLANES) if (checked.annotations[k])
       merged[k] = { ...(merged[k] || {}), ...checked.annotations[k] };
     cancelPendingAnnotationWrite();
-    await writeAnnotations(ANNOTATIONS.key, merged);
+    context = annotationContext();
+    await writeAnnotations(context.key, merged);
+    if (!annotationContextIsCurrent(context)) return;
     applyAnnotationSnapshot(merged);
     syncAnnotationButton(); drawAll();
     annotationNotice(`Imported ${checked.count} annotation${checked.count === 1 ? "" : "s"} from ${file.name}`);
   } catch (error) {
+    if (!annotationContextIsCurrent(context)) return;
     console.error(error);
     annotationNotice(`Import annotations failed: ${error.message || error}`, true);
   }
