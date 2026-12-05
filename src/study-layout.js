@@ -396,7 +396,9 @@ async function buildStudyCells(){
         const off = st.iz*V.nx*V.ny + py*V.nx + px;
         setProbe(`${px},${py},${st.iz}`, cu.V.volC
           ? `${cu.V.volC[off*4]}/${cu.V.volC[off*4+1]}/${cu.V.volC[off*4+2]}`
-          : Math.round(cu.V.vol[off]*cu.V.slope + cu.V.intercept)); }
+          : (Number.isInteger(cu.V.slope) && Number.isInteger(cu.V.intercept)
+              ? Math.round(cu.V.vol[off]*cu.V.slope + cu.V.intercept)
+              : +(cu.V.vol[off]*cu.V.slope + cu.V.intercept).toPrecision(5))); }
       if (pan){ vpPan(cv, st, e.clientX-pan.x, e.clientY-pan.y); pan.x = e.clientX; pan.y = e.clientY; broadcastFocus(st); return; }
       if (!e.buttons) return;
       if (wl){

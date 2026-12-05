@@ -18,6 +18,34 @@ section only when cutting a release.
 
 ## [Unreleased]
 
+### Added
+
+- Added import of non-DICOM volumes (2026-12-05): TIFF and BigTIFF stacks
+  (uncompressed, LZW, Deflate, PackBits, horizontal predictor; 8/16/32-bit
+  integer and float), raw `.raw`/`.vol` files with an optional header, and
+  MetaImage `.mhd`/`.mha` (including zlib-compressed). A dialog confirms the
+  voxel size, prefilled from ImageJ or MetaImage metadata, and infers raw
+  layouts from names like `part_512x512x300_uint16.raw`. Volumes are converted
+  to DICOM in the tab and loaded through the normal pipeline; 32-bit and float
+  data that cannot be represented exactly in 16 bits states its quantization
+  step in the series name. Covered by a new `test:import` regression.
+
+### Fixed
+
+- Fixed full-range unsigned 16-bit pixel data (values above 32,767, common in
+  industrial CT and DICONDE) wrapping negative in the volume (2026-12-05).
+  Bright material displayed dark and probes, ROI statistics, windows, and 3D
+  densities were wrong. Such volumes are now re-centred with the shift carried
+  in the intercept; every other series keeps its stored values unchanged.
+- Stopped offering Hounsfield windows, HU transfer functions, and HU units for
+  CT objects whose Rescale Type is not `HU`, such as uncalibrated industrial CT
+  (2026-12-05). CT without a Rescale Type is still treated as HU.
+- 32-bit DICOM pixel data is now refused with a message instead of being
+  decoded at the wrong width (2026-12-05).
+- Probe, ROI, and 3D density readouts keep significant digits when the rescale
+  slope or intercept is fractional, instead of rounding to whole numbers
+  (2026-12-05).
+
 ### Changed
 
 - Rewrote the documentation to describe Meridian as it is now built: a

@@ -39,6 +39,11 @@ function autoWindowOf(V){
   const lo = v(s[(s.length*0.005)|0]), hi = v(s[(s.length*0.995)|0]);
   return { wc: (lo+hi)/2, ww: Math.max(1, hi-lo) };
 }
+/* Rescaled value for display. Integer rescales (all medical CT/MR) keep the
+   whole-number readout they always had; a fractional slope — float data from
+   the TIFF/raw importer, calibrated industrial units — keeps 5 significant
+   digits instead of rounding 0.0–1.0 data to 0 or 1. */
+const fmtValue = v => Number.isInteger(S.slope) && Number.isInteger(S.intercept) ? Math.round(v) : +v.toPrecision(5);
 const autoWindow = () => Object.assign(S, autoWindowOf(S));
 // DICOM PS3.3 C.11.2.1.2 linear VOI LUT: y = ((x-(wc-0.5))/(ww-1)+0.5)*255, clamped.
 // Equivalent ramp form: y = (x-lo)*inv with lo the ramp's zero point and inv the slope.
@@ -54,13 +59,13 @@ const CT_WINDOWS = [
   ["ct:lung", "CT · Lung", -600, 1500],
   ["ct:bone", "CT · Bone", 300, 2000]
 ];
-function configureWindowPresets(modality){
+function configureWindowPresets(hounsfield){
   const sel = $("preset"), opts = [{ value:"auto", label:"Auto window" }];
   S.storedWindows.forEach((w, i) => opts.push({
     value:`dicom:${i}`,
     label:`DICOM · ${w.name || (S.storedWindows.length > 1 ? `VOI ${i+1}` : "Stored")}`
   }));
-  if (modality === "CT") for (const [value,label] of CT_WINDOWS) opts.push({ value,label });
+  if (hounsfield) for (const [value,label] of CT_WINDOWS) opts.push({ value,label });
   opts.push({ value:"narrow", label:"Narrow (soft detail)" }, { value:"wide", label:"Wide (full range)" }, { value:"custom", label:"Custom" });
   sel.innerHTML = opts.map(o => `<option value="${o.value}">${appEsc(o.label)}</option>`).join("");
   sel.value = "auto";

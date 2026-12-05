@@ -2,7 +2,7 @@
 
 <h1>Meridian</h1>
 
-<p><strong>A local-first DICOM workstation for study review, MPR, and 3D volume rendering</strong></p>
+<p><strong>A local-first DICOM workstation for study review, MPR, and 3D volume rendering — for medical scans and industrial CT alike</strong></p>
 
 <p>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square"></a>
@@ -32,8 +32,9 @@
 <p align="center"><em>Linked acquired series with patient-space localizers, oblique geometry, and full-resolution source images.</em></p>
 
 Meridian turns a browser tab into a private imaging workspace. Open a DICOM
-study locally to inspect acquired series, linked multiplanar reformats, and a
-WebGL2 raycast volume—without uploading data, running a backend, or building the
+study—or an industrial CT volume as DICONDE, a TIFF stack, a raw file, or
+MetaImage—to inspect acquired series, linked multiplanar reformats, and a WebGL2
+raycast volume, without uploading data, running a backend, or building the
 project first.
 
 ## At a glance
@@ -49,6 +50,9 @@ project first.
 2. Open [`index.html`](index.html) in a modern desktop browser.
 3. From **Overview**, drop a DICOM study folder onto the window or choose
    **Open study**.
+
+TIFF stacks, raw volumes, and MetaImage files open the same way; Meridian asks
+you to confirm the voxel size before importing them.
 
 That is the entire setup. No DICOM files at hand? Choose **Load demo study** to
 generate a small synthetic CT phantom in the browser and import it through the
@@ -97,6 +101,22 @@ Then open <http://127.0.0.1:8137/>.
 - Explicit WebGL2 fallback and context-loss recovery; 2D MPR remains available
   when 3D rendering is unavailable.
 
+### Industrial and non-DICOM volumes
+
+- **DICONDE / industrial CT** opens like any DICOM series. Full-range unsigned
+  16-bit data (0–65,535) is kept exact, and a CT whose Rescale Type is not `HU`
+  gets neutral windows and transfer functions instead of Hounsfield presets.
+- **TIFF stacks** (one multi-page file or a folder of single pages, including
+  BigTIFF; uncompressed, LZW, Deflate, or PackBits; 8/16/32-bit integer or
+  float), **raw volumes** (`.raw`/`.vol`, with or without a header), and
+  **MetaImage** (`.mhd` + data file, or `.mha`, optionally compressed).
+- A confirmation dialog shows the voxel size read from the file—ImageJ spacing,
+  MetaImage `ElementSpacing`—or asks for it, and infers a raw file's dimensions,
+  sample type, and header size from names like `part_512x512x300_uint16.raw`.
+- 8/16-bit data is imported exactly. 32-bit integer and float data is mapped to
+  16 bits with the rescale carrying the true values; when that loses precision
+  the quantization step is shown in the series name.
+
 ### Reformats and geometry checks
 
 - Single-axis oblique MPR with a rotate handle; planes stay true in millimetre
@@ -115,6 +135,8 @@ Then open <http://127.0.0.1:8137/>.
 | Pixel data | 8/16-bit signed or unsigned monochrome; RGB and YBR_FULL/_422 color; planar or interleaved samples |
 | Frame models | Classic single-frame stacks and enhanced MR/CT multiframe objects with per-frame geometry |
 | Geometry | Orthogonal and oblique stacks, multiple angled slabs, physical spacing, and patient-space cross-series localization |
+| DICONDE | Industrial CT/DR objects using the same transfer syntaxes and pixel encodings; full-range unsigned 16-bit; non-HU Rescale Type respected |
+| Other volumes | TIFF/BigTIFF stacks, raw `.raw`/`.vol`, MetaImage `.mhd`/`.mha` — imported as an unrotated grid with the voxel size you confirm |
 
 Unsupported transfer syntaxes and invalid image objects are reported explicitly.
 For the exact import contract, known limits, and browser matrix, see
@@ -148,8 +170,9 @@ artifact.
 
 ```text
 index.html   Entry page: markup, styles, shared state, and script load order
-src/         Ingestion, windowing, MPR, oblique and CPR reformats, study layout,
-             tools, annotations, demo study, and the WebGL2 raycaster
+src/         Ingestion, TIFF/raw/MetaImage import, windowing, MPR, oblique and CPR
+             reformats, study layout, tools, annotations, demo study, and the
+             WebGL2 raycaster
 lib/         Vendored dicomParser, Three.js, and JPEG / JPEG-LS / JPEG 2000 decoders
 tests/       Dependency-free headless-Chrome regressions through the real entry page
 docs/        Architecture, compatibility, renderer contract, reviews, and checklists
@@ -182,7 +205,8 @@ a clean Chrome profile. It requires Node.js 22+, Python 3, and a
 | `npm run test:geometry` | Tilted-gantry shear detection, non-uniform and missing-slice spacing warnings, and multi-echo splitting, each paired with a control that must not trip |
 | `npm run test:modality` | Lossless decoder parity, RGB/YBR conversion, multiframe expansion, memory preflight, and invalid-input recovery using locally held real DICOM fixtures |
 | `npm run test:onboarding` | **Load demo study** from both empty states, the slicing gap-range row, and the per-cell shear badge |
-| `npm test` | Runs all four suites in sequence |
+| `npm run test:import` | DICONDE-style full-range unsigned CT and Rescale Type handling, plus TIFF (LZW, Deflate, PackBits, predictor, BigTIFF), raw, and MetaImage import through the real dialog |
+| `npm test` | Runs all five suites in sequence |
 
 The modality suite expects de-identification-reviewed objects under the
 Git-ignored `testdata/` directory and reports a skip when they are absent. A skip

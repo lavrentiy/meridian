@@ -217,7 +217,7 @@ function drawROI(k){
   ctx.strokeStyle="#5fe884"; ctx.fillStyle="rgba(95,232,132,.08)"; ctx.lineWidth=Math.max(1,c.width/500);
   ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
   if (st){
-    const f=n => Math.abs(n)>=100 ? Math.round(n) : n.toFixed(1);
+    const f=n => Math.abs(n)>=100 ? Math.round(n) : Math.abs(n)>=1 || n===0 ? n.toFixed(1) : +n.toPrecision(3);
     const lines=[`ROI ${st.area.toFixed(1)} mm²`,`mean ${f(st.mean)}${unit} · SD ${f(st.sd)}`];
     ctx.font=`${fs}px monospace`; const tw=Math.max(...lines.map(s=>ctx.measureText(s).width));
     let tx=Math.min(c.width-tw-8,Math.max(4,Math.min(r.x0,r.x1))), ty=Math.min(c.height-fs*2.7,Math.max(fs+4,Math.max(r.y0,r.y1)+fs*1.2));

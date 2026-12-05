@@ -424,9 +424,25 @@ const echoOf = ds => {
     : { key:"", label:"", sort:0 };
 };
 
+/* Hounsfield calibration. Medical CT is HU unless Rescale Type (0028,1054)
+   says otherwise; industrial CT (including DICONDE) is not calibrated to water,
+   so a CT object that declares any other Rescale Type ("US", "OD", …) must not
+   be offered HU windows, HU transfer functions, or "HU" units. */
+const isHounsfield = ds => {
+  if ((ds.string("x00080060") || "").trim().toUpperCase() !== "CT") return false;
+  const type = (ds.string("x00281054") || "").trim().toUpperCase();
+  return !type || type === "HU";
+};
+
 async function loadFiles(files){
   if (!files.length) return;
   const job = beginLoad("study");
+  // TIFF / raw / MetaImage files are never parsed as DICOM. If the selection
+  // holds no DICOM image at all, they are handed to the volume importer
+  // (src/volume-import.js) once this job has finished; a DICOM folder with a
+  // stray TIFF in it still loads as DICOM.
+  const volumeFiles = files.filter(isVolumeFile);
+  let handOff = false;
   try{
     if (typeof dicomParser === "undefined")
       throw new Error("DICOM parser library not found — lib/dicomParser.min.js must sit next to this page.");
@@ -437,7 +453,7 @@ async function loadFiles(files){
       assertLoadActive(job);
       if (++done % 6 === 0 || done === files.length)
         loadStatus(job, `READING ${progressBar(done/files.length)} ${done}/${files.length}`);
-      if (/\.(txt|json|html|xml|jpg|jpeg|png|pdf|zip|js|css)$/i.test(f.name)) continue;
+      if (/\.(txt|json|html|xml|jpg|jpeg|png|pdf|zip|js|css)$/i.test(f.name) || isVolumeFile(f)) continue;
       let ds;
       try {
         const bytes = await f.arrayBuffer();
@@ -453,6 +469,7 @@ async function loadFiles(files){
       const nf = parseInt(ds.string("x00280008")) || 1;
       for (let fr = 0; fr < nf; fr++) slices.push({ ds, name: f.name, frame: fr, nframes: nf });
     }
+    if (!slices.length && volumeFiles.length){ handOff = true; return; }
     if (!slices.length)
       throw new Error(`No DICOM image files in the selection (${unreadable} unreadable, ${noPixel} without pixel data).`);
 
@@ -490,6 +507,7 @@ async function loadFiles(files){
         desc: (d.string("x0008103e") || d.string("x00081030") || "series").trim(),
         ts: d.string("x00020010") || "1.2.840.10008.1.2",
         modality: (d.string("x00080060") || "").trim().toUpperCase(),
+        hu: isHounsfield(d),
         color: (d.uint16("x00280002") || 1) >= 3, // SamplesPerPixel — RGB/YBR objects
         tiltMin: Math.min(...tilts), tiltMax: Math.max(...tilts),
         slabs: new Set(ang.map(a => a.key)).size,
@@ -526,6 +544,7 @@ async function loadFiles(files){
     }
   } finally {
     finishLoad(job);
+    if (handOff && !job.controller.signal.aborted) setTimeout(() => importVolumeFiles(volumeFiles), 0);
   }
 }
 
@@ -777,6 +796,11 @@ async function decodeVolume(series, ts, options={}){
   const planar = d0.uint16("x00280006") || 0;
   const photo = (d0.string("x00280004") || "MONOCHROME2").trim();
   const rgb = samples === 3;
+  // Meridian keeps one signed 16-bit volume. 32-bit integer pixel data (seen in
+  // some industrial/DICONDE exports) cannot be represented without rescaling
+  // the stored values, so it is refused rather than decoded at half width.
+  if (bitsAlloc > 16)
+    throw new Error(`${bitsAlloc}-bit pixel data is not supported (8- and 16-bit only).`);
   const slope = parseFloat(sliceStr(s0, "x00281053")) || 1;
   const intercept = parseFloat(sliceStr(s0, "x00281052")) || 0;
   const wcs = sliceStr(s0, "x00281050"), wws = sliceStr(s0, "x00281051");
@@ -957,6 +981,27 @@ async function decodeVolume(series, ts, options={}){
     }
   }
 
+  // Full-range unsigned 16-bit data (BitsStored 16, values above 32767) is
+  // common in industrial CT and DICONDE radiography. The Int16 volume wrapped
+  // those voxels negative while minV/maxV kept the true values, so bright
+  // material rendered dark and every statistic over it was wrong. Re-centre the
+  // stored values by 32768 and fold the shift into the intercept: the rescaled
+  // (displayed/measured) values are exactly the source values. Only volumes that
+  // actually exceed the Int16 range take this path, so every other series keeps
+  // its stored values and DICOM rescale unchanged.
+  let interceptOut = intercept, storageOffset = 0, padOut = padValue, padLimitOut = padLimit;
+  if (!rgb && !signed && bitsAlloc === 16 && maxV > 32767){
+    storageOffset = 32768;
+    for (let i = 0; i < vol.length; i++){
+      const raw = vol[i] < 0 ? vol[i] + 65536 : vol[i]; // undo the wrap: the source is unsigned
+      vol[i] = raw - 32768;
+    }
+    minV -= 32768; maxV -= 32768;
+    interceptOut = intercept + slope*32768;
+    const shiftPad = p => p === null ? null : (p < 0 ? p + 65536 : p) - 32768;
+    padOut = shiftPad(padValue); padLimitOut = shiftPad(padLimit);
+  }
+
   const origin = (sliceStr(series[0], "x00200032") || "0\\0\\0").split("\\").map(Number);
 
   const wcList = (wcs || "").split("\\").map(Number).filter(Number.isFinite);
@@ -964,7 +1009,8 @@ async function decodeVolume(series, ts, options={}){
   const nameList = (winNames || "").split("\\");
   const storedWindows = wcList.map((wc, i) => ({ wc, ww:Math.max(1,wwList[i] || wwList[0] || 1), name:(nameList[i] || "").trim() }));
   return {
-    vol, volC, nx, ny, nz, sx, sy, sz, slope, intercept, minV, maxV, padValue, padLimit,
+    vol, volC, nx, ny, nz, sx, sy, sz, slope, intercept:interceptOut, minV, maxV,
+    padValue:padOut, padLimit:padLimitOut, storageOffset,
     rowD, colD, nrm, origin, sliceTilt, slabSegs, sliceShear: sheared ? shear : 0, gapWarn,
     sliceOrigin, sliceRowD, sliceColD, sliceNrm,
     photoInvert: photo === "MONOCHROME1",
@@ -978,7 +1024,7 @@ async function decodeVolume(series, ts, options={}){
 function buildVolume(V, series){
   Object.assign(S, {
     vol:V.vol, volC:V.volC || null, nx:V.nx, ny:V.ny, nz:V.nz, sx:V.sx, sy:V.sy, sz:V.sz,
-    slope:V.slope, intercept:V.intercept, minV:V.minV, maxV:V.maxV,
+    slope:V.slope, intercept:V.intercept, minV:V.minV, maxV:V.maxV, storageOffset:V.storageOffset || 0,
     padValue:V.padValue ?? null, padLimit:V.padLimit ?? null,
     storedWC:V.storedWC, storedWW:V.storedWW, storedWindows:V.storedWindows, invert:V.photoInvert,
     rowD:V.rowD, colD:V.colD, nrm:V.nrm, origin:V.origin, labels:V.labels,
@@ -989,7 +1035,7 @@ function buildVolume(V, series){
   });
   autoWindow();
   const d0 = series[0].ds;
-  configureWindowPresets((d0.string("x00080060") || "").trim().toUpperCase());
+  configureWindowPresets(isHounsfield(d0));
   const pn = d0.string("x00100010") || "—";
   const desc = d0.string("x0008103e") || d0.string("x00081030") || "";
   S.meta = `${pn.replace(/\^/g," ").trim()} · ${desc} · ${V.nx}×${V.ny}×${V.nz} · ${S.sx.toFixed(2)}/${S.sy.toFixed(2)}/${S.sz.toFixed(2)} mm`;

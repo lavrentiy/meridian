@@ -275,7 +275,7 @@ function bindPointer(k){
         const off = vz*S.nx*S.ny + vy*S.nx + vx;
         setProbe(`${vx},${vy},${vz}`, S.volC
           ? `${S.volC[off*4]}/${S.volC[off*4+1]}/${S.volC[off*4+2]}`
-          : Math.round(S.vol[off]*S.slope + S.intercept));
+          : fmtValue(S.vol[off]*S.slope + S.intercept));
       }
     }
     if (pan){ vpPan(v.c, v, e.clientX-pan.x, e.clientY-pan.y); pan.x = e.clientX; pan.y = e.clientY; mprBroadcast(k); return; }

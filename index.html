@@ -413,6 +413,24 @@
   #drop .disclaimer{margin-top:8px;font-size:10px;color:var(--faint);letter-spacing:.02em}
   #status{font-size:11px;color:var(--orange);min-height:16px;max-width:76ch;text-align:center;white-space:pre-wrap}
   #cancelLoad{border-color:rgba(225,118,97,.55);color:#f0a08f}
+  #drop .formats{margin-top:8px;font-size:11px;color:var(--faint)}
+
+  /* ── non-DICOM volume import dialog ── */
+  #volImport{margin:auto;border:1px solid var(--line-2);border-radius:6px;background:var(--panel);color:var(--text);
+    padding:22px 26px;max-width:min(560px,calc(100vw - 32px));font-size:12px}
+  #volImport::backdrop{background:rgba(0,0,0,.6)}
+  #volImport h2{font-size:15px;font-weight:600;margin-bottom:4px}
+  #volImport .vi-source{color:var(--dim);margin-bottom:12px;word-break:break-all}
+  #volImport fieldset{border:1px solid var(--line);border-radius:4px;padding:8px 12px 10px;margin-bottom:10px;
+    display:flex;flex-wrap:wrap;gap:8px 14px}
+  #volImport legend{color:var(--accent);font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:0 4px}
+  #volImport label{display:flex;flex-direction:column;gap:3px;color:var(--dim);font-size:11px}
+  #volImport input,#volImport select{width:110px;background:var(--bg);color:var(--text);border:1px solid var(--line-2);
+    border-radius:3px;padding:4px 6px;font:inherit;font-family:var(--mono)}
+  #volImport input:disabled,#volImport select:disabled{opacity:.55}
+  #volImport .vi-note{color:var(--dim);line-height:1.5}
+  #volImport .vi-error{color:var(--orange);min-height:16px;margin-top:4px}
+  #volImport .row{display:flex;gap:10px;justify-content:flex-end;margin-top:8px}
 
   /* viewer-level operation feedback; loader progress stays inside #drop */
   #annotationNotice{position:fixed;right:16px;bottom:38px;z-index:45;max-width:min(440px,calc(100vw - 32px));
@@ -733,6 +751,7 @@
     <h2>Meridian</h2>
     <p class="sub">DICOM MPR · 3D volume · acquired series</p>
     <p>Drop a study folder or files anywhere on this window — every series is detected and switchable in the header.</p>
+    <p class="formats">DICOM and DICONDE · TIFF stacks · raw volumes · MetaImage (.mhd/.mha)</p>
     <div class="row">
       <button class="primary" id="pickFiles">Choose files</button>
       <button id="pickDir">Choose folder</button>
@@ -748,6 +767,40 @@
   <input type="file" id="fAnnotations" accept=".json" hidden>
 </div>
 
+<dialog id="volImport" aria-labelledby="viTitle">
+  <form id="volImportForm" method="dialog">
+    <h2 id="viTitle">Import volume</h2>
+    <p id="viSource" class="vi-source"></p>
+    <fieldset id="viRawRow">
+      <legend>Layout</legend>
+      <label>Width <input id="viNx" type="number" min="1" step="1" required></label>
+      <label>Height <input id="viNy" type="number" min="1" step="1" required></label>
+      <label>Slices <input id="viNz" type="number" min="1" step="1" required></label>
+      <label>Type <select id="viType">
+        <option value="uint8">uint8</option><option value="int8">int8</option>
+        <option value="uint16">uint16</option><option value="int16">int16</option>
+        <option value="uint32">uint32</option><option value="int32">int32</option>
+        <option value="float32">float32</option><option value="float64">float64</option>
+      </select></label>
+      <label>Byte order <select id="viEndian"><option value="little">little-endian</option><option value="big">big-endian</option></select></label>
+      <label>Header bytes <input id="viHeader" type="number" min="0" step="1" value="0"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Voxel size</legend>
+      <label>X <input id="viSx" type="number" min="0" step="any" required></label>
+      <label>Y <input id="viSy" type="number" min="0" step="any" required></label>
+      <label>Z <input id="viSz" type="number" min="0" step="any" required></label>
+      <label>Unit <select id="viUnit"><option value="mm">mm</option><option value="um">µm</option></select></label>
+    </fieldset>
+    <p id="viSpacingNote" class="vi-note"></p>
+    <p id="viError" class="vi-error" role="alert"></p>
+    <div class="row">
+      <button type="button" id="viCancel">Cancel</button>
+      <button type="submit" class="primary" id="viImport">Import</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 "use strict";
 /* ============================================================
@@ -755,7 +808,7 @@
    ============================================================ */
 const S = {
   vol:null, nx:0, ny:0, nz:0, sx:1, sy:1, sz:1,
-  slope:1, intercept:0, minV:0, maxV:1,
+  slope:1, intercept:0, minV:0, maxV:1, storageOffset:0, // offset applied to full-range unsigned 16-bit storage
   wc:0, ww:1, storedWC:null, storedWW:null,
   padValue:null, padLimit:null, // Pixel Padding Value / Range Limit — excluded from the auto window
   sliceShear:0, gapWarn:null,   // non-rigid / non-uniform acquisition geometry, set by decodeVolume
@@ -797,6 +850,7 @@ const SUPPORTED_TS = new Set([...UNCOMPRESSED, TS.RLE, TS.JPB,
 <script src="src/annotations.js"></script>
 <script src="src/app-shell.js"></script>
 <script src="src/demo-study.js"></script>
+<script src="src/volume-import.js"></script>
 <script src="src/windowing.js"></script>
 <script src="src/mpr-views.js"></script>
 <script src="src/oblique-mpr.js"></script>
@@ -855,7 +909,11 @@ function renderInfo(){
       row("pixel size", `${S.sx.toFixed(2)} × ${S.sy.toFixed(2)} mm`) +
       row("bits", `${g("x00280101") || "?"} stored / ${g("x00280100") || "?"} alloc${d.uint16("x00280103") ? " · signed" : ""}`) +
       row("photometric", g("x00280004") + (S.volC ? " (color)" : "")) +
-      row("rescale", (S.slope !== 1 || S.intercept !== 0) ? `× ${S.slope} + ${S.intercept}` : "") +
+      // Show the file's own rescale; a full-range unsigned volume is stored
+      // re-centred by S.storageOffset, which is an internal detail.
+      row("rescale", (() => { const b = S.intercept - S.slope*(S.storageOffset || 0);
+        return (S.slope !== 1 || b !== 0) ? `× ${S.slope} + ${+b.toPrecision(10)}` : ""; })()) +
+      row("rescale type", g("x00281054")) +
       row("stored W/L", S.storedWC != null ? `${S.storedWC} / ${S.storedWW}` : ""))
     + sec("SLICING",
       row("plane", S.labels.XY + " (acquired)") +

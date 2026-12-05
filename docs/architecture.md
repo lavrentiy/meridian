@@ -40,17 +40,18 @@ anything.
 | 2 | inline `<script>` | Global volume state `S`, the `$`/`status`/`press` helpers, transfer-syntax tables (`TS`, `TS_NAME`, `SUPPORTED_TS`) |
 | 3 | `src/annotations.js` | Ruler/ROI persistence in IndexedDB (versioned schema, fail-closed storage) and the portable JSON export/import contract |
 | 4 | `src/app-shell.js` | Routed workspaces (Overview, Viewer, Series), command palette, deep links, file ingestion (`loadFiles`), memory preflight, cancellable decoding (`decodeVolume`), series grouping and geometry detection |
-| 5 | `src/demo-study.js` | Synthetic CT phantom written as real DICOM `File` objects and fed through `loadFiles` — nothing is injected around the import path |
-| 6 | `src/windowing.js` | VOI LUT, presets, padding-aware automatic window |
-| 7 | `src/mpr-views.js` | The three orthogonal MPR views, slice scrollbars, `drawAll()` |
-| 8 | `src/oblique-mpr.js` | Single-axis oblique MPR plane state (`S.rotK`, `S.rotAng`) |
-| 9 | `src/viewport.js` | Pan/zoom and the single content-rectangle contract mapping source pixels, pointer input, mirroring, and SVG overlays |
-| 10 | `src/tools.js` | Measure, ROI, invert, snapshot, and keyboard shortcuts |
-| 11 | `src/spine-cpr.js` | Semi-automatic spine centerline and straightened curved planar reformat |
-| 12 | inline `<script>` | Info panel (`renderInfo`) — patient, study, series, image, and slicing details |
-| 13 | `src/study-layout.js` | Acquired-series layout: every series in its own plane, patient-space crosshair, localizer lines, linked zoom, grid packing |
-| 14 | `src/advanced-volume.js` | WebGL2 raycaster (`R3`): MIP, composite, surface, transfer functions, crop, context-loss recovery |
-| 15 | inline `<script>` | Bootstrap: `navigate()` to the deep-linked workspace once everything has loaded |
+| 5 | `src/demo-study.js` | Synthetic CT phantom written as real DICOM `File` objects and fed through `loadFiles` — nothing is injected around the import path. Also provides the in-page DICOM writer |
+| 6 | `src/volume-import.js` | TIFF/BigTIFF, raw, and MetaImage readers, the voxel-size dialog, and conversion to DICOM `File` objects that go through `loadFiles` like any study |
+| 7 | `src/windowing.js` | VOI LUT, presets, padding-aware automatic window |
+| 8 | `src/mpr-views.js` | The three orthogonal MPR views, slice scrollbars, `drawAll()` |
+| 9 | `src/oblique-mpr.js` | Single-axis oblique MPR plane state (`S.rotK`, `S.rotAng`) |
+| 10 | `src/viewport.js` | Pan/zoom and the single content-rectangle contract mapping source pixels, pointer input, mirroring, and SVG overlays |
+| 11 | `src/tools.js` | Measure, ROI, invert, snapshot, and keyboard shortcuts |
+| 12 | `src/spine-cpr.js` | Semi-automatic spine centerline and straightened curved planar reformat |
+| 13 | inline `<script>` | Info panel (`renderInfo`) — patient, study, series, image, and slicing details |
+| 14 | `src/study-layout.js` | Acquired-series layout: every series in its own plane, patient-space crosshair, localizer lines, linked zoom, grid packing |
+| 15 | `src/advanced-volume.js` | WebGL2 raycaster (`R3`): MIP, composite, surface, transfer functions, crop, context-loss recovery |
+| 16 | inline `<script>` | Bootstrap: `navigate()` to the deep-linked workspace once everything has loaded |
 
 When you add a file, insert its `<script>` tag at the point where its load-time
 dependencies already exist, and keep `src/` beside `index.html` and `lib/`.
@@ -58,12 +59,16 @@ dependencies already exist, and keep `src/` beside `index.html` and `lib/`.
 ## Data flow
 
 1. **Ingest** — files from the picker, a dropped folder, or the demo generator
-   reach `loadFiles()` (`src/app-shell.js`). DICOM objects are parsed, grouped
+   reach `loadFiles()` (`src/app-shell.js`). If a selection holds no DICOM
+   image but does hold TIFF, raw, or MetaImage files, they go to
+   `importVolumeFiles()` (`src/volume-import.js`), which converts them to DICOM
+   and calls `loadFiles()` again. DICOM objects are parsed, grouped
    into series (split by echo where needed), and checked against the memory
    preflight before the active study is replaced.
 2. **Decode** — `decodeVolume()` decodes frames (cancellable between frames),
    applies the per-slice geometry model (rigid stack, multi-slab, or sheared),
-   and fills `S` with the source volume, spacing, rescale, and geometry
+   re-centres full-range unsigned 16-bit data into the signed volume (folding
+   the shift into the intercept, `S.storageOffset`), and fills `S` with the source volume, spacing, rescale, and geometry
    warnings.
 3. **Present** — the active workspace renders from `S`: MPR views and oblique
    planes, the acquired-series grid (`STUDY`), the CPR cell (`SPINE`), and the

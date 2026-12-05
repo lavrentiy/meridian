@@ -37,7 +37,7 @@ For changes to ingestion, geometry, rendering, or the application shell, run:
 npm test
 ```
 
-That runs four headless-Chrome regressions through the real `index.html`:
+That runs five headless-Chrome regressions through the real `index.html`:
 
 | Suite | Fixture |
 | --- | --- |
@@ -45,6 +45,7 @@ That runs four headless-Chrome regressions through the real `index.html`:
 | `test:geometry` | Generates gantry-tilt, uneven-spacing, and multi-echo fixtures per run |
 | `test:modality` | Needs real DICOM objects (compressed, color, multiframe, invalid) under a Git-ignored `testdata/` directory; skips with an explicit message when absent |
 | `test:onboarding` | Uses the in-browser demo study plus a generated uneven-gap fixture |
+| `test:import` | Generates DICONDE-style DICOM, TIFF, raw, and MetaImage fixtures per run with its own encoders |
 
 A `test:modality` skip is not a pass; bring the study set locally before claiming
 decoder coverage. All suites require Node.js 22 or newer, Python 3, and a

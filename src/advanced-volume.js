@@ -41,7 +41,7 @@ function toggleCropPanel(force){
   if (on) $("tfPanel").hidden = true;
 }
 $("crop3d").onclick = () => toggleCropPanel();
-const isCTVolume = () => S.seriesList[S.curIdx]?.modality === "CT";
+const isCTVolume = () => !!S.seriesList[S.curIdx]?.hu; // Hounsfield-calibrated CT only
 function normDensity(value){
   const a=S.minV*S.slope+S.intercept, b=S.maxV*S.slope+S.intercept;
   return Math.max(0,Math.min(1,(value-a)/((b-a)||1)));
@@ -54,7 +54,7 @@ function transferPreset(name){
   return [normDensity(hu[0]),normDensity(hu[1])].sort((a,b)=>a-b);
 }
 function densityLabel(q){
-  const v=Math.round(densityValue(q)); return isCTVolume() ? `${v} HU` : String(v);
+  const v=fmtValue(densityValue(q)); return isCTVolume() ? `${v} HU` : String(v);
 }
 function transferStops(name, lo, hi){
   const q = v => normDensity(v), stop = (x,r,g,b,a) => [Math.max(0,Math.min(1,x)),r,g,b,a];

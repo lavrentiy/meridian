@@ -36,12 +36,57 @@ uses the Chromium drag-and-drop entry API, so individual-file selection is the
 portable fallback when a browser does not expose a dropped folder's contents.
 
 The importer silently skips ordinary non-DICOM files, DICOMDIR records, and
-DICOM objects with no Pixel Data. If no image object remains, it reports the
+DICOM objects with no Pixel Data. TIFF, raw, and MetaImage files are never
+parsed as DICOM; they are imported only when the selection holds no DICOM
+image (see above). If no image object remains, it reports the
 unreadable and no-pixel counts. A parse, decode, geometry, or size error is
 shown in the import status; when a study is already open, that working study is
 kept available behind the import panel. Parsing and per-frame decoding expose a
 cancel action; cancellation or a newer selection prevents the staged study from
 replacing the active one.
+
+## Industrial and non-DICOM volumes
+
+DICONDE objects are DICOM files and use the same import path and the same
+supported transfer syntaxes and pixel encodings. Meridian does not look for
+DICONDE-specific attributes; it handles what such data actually differs in:
+
+- Unsigned 16-bit pixel data using the full 0–65,535 range is re-centred into
+  the signed volume with the shift folded into the rescale intercept, so every
+  displayed, probed, and measured value equals the source value.
+- A CT object whose Rescale Type (0028,1054) is present and not `HU` is treated
+  as uncalibrated: no HU window presets, HU transfer functions, or HU units.
+  A CT object without Rescale Type is treated as Hounsfield, as before.
+- Patient fields are shown as stored; DICONDE keeps component information in
+  those same tags.
+
+When a selection contains no DICOM image, these formats are imported instead:
+
+| Format | Supported |
+| --- | --- |
+| TIFF | Classic and BigTIFF, either byte order; one multi-page file or several files sorted by name; single-channel 8/16/32-bit integer or 32/64-bit float; uncompressed, LZW, Deflate, or PackBits; horizontal predictor; strips or tiles (tiled layouts are implemented but not yet covered by the regression). Reduced-resolution subfiles are skipped. |
+| Raw | `.raw` / `.vol`, any of the above sample types, either byte order, optional leading header. Dimensions, type, and header size are guessed from names such as `part_512x512x300_uint16.raw` and the file size, and must be confirmed. |
+| MetaImage | `.mhd` with one data file selected alongside it, or `.mha`; 3D, single channel; `CompressedData` (zlib) supported. |
+
+Every import shows a dialog to confirm the voxel size. It is prefilled from
+ImageJ TIFF metadata (`unit=` / `spacing=` with X/Y resolution) or MetaImage
+`ElementSpacing` when present; TIFF X/Y resolution alone is used only when its
+unit is centimetres. Imported volumes become one series with Modality `OT` and
+Rescale Type `US`, laid out as an unrotated grid at the origin. Plane labels
+(AXIAL/CORONAL/SAGITTAL) then just name the volume's Z/Y/X axes, and MetaImage
+`Offset` and orientation are ignored. 8- and 16-bit samples are exact. 32-bit
+integer and float samples are mapped linearly onto 16 bits, which is exact when
+the data spans at most 65,536 integer values; otherwise the quantization step is
+appended to the series description.
+
+| Input | Expected behavior |
+| --- | --- |
+| RGB / multi-channel TIFF, floating-point predictor, JPEG-in-TIFF | Rejected with the reason. |
+| MetaImage with `LIST` or pattern `ElementDataFile`, or not 3D | Rejected. |
+| `.mhd` selected without its data file | Rejected, naming the file to add. |
+| Raw layout larger than the file | The dialog refuses it and stays open. |
+| 32-bit integer DICOM pixel data | Rejected; only 8- and 16-bit DICOM pixel data is decoded. |
+| Volume too large | Refused before decoding with the same memory limits as DICOM. Conversion temporarily holds the source samples and the generated DICOM, so the practical size limit is lower than for an equivalent DICOM series. |
 
 ## Supported image objects
 
