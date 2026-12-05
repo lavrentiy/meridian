@@ -23,8 +23,8 @@
 </div>
 
 > [!WARNING]
-> **For research and education only --- not a medical device.** Meridian is not
-> cleared or certified for clinical or diagnostic use. See the
+> **For research and education only - not a medical device.**
+> Meridian is not cleared or certified for clinical or diagnostic use. See the
 > [full disclaimer](#disclaimer).
 
 ![Meridian showing linked sagittal, coronal, and axial acquired series](docs/hero.png)
