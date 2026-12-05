@@ -1,5 +1,10 @@
 # Reference Geometry & Viewer Overlay Hardening
 
+> **Historical snapshot.** This handover predates or partly predates the split of the
+> `index.html` inline script into `src/`; function locations given as `index.html`
+> may now live in a `src/` file. See [`architecture.md`](architecture.md) for the
+> current layout.
+
 Sprint handover for the work beginning after the cancellable-ingestion and
 screen-space crosshair slice.
 

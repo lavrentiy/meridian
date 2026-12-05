@@ -1,5 +1,10 @@
 # Session handover — 2026-08-16
 
+> **Historical snapshot.** This handover predates or partly predates the split of the
+> `index.html` inline script into `src/`; function locations given as `index.html`
+> may now live in a `src/` file. See [`architecture.md`](architecture.md) for the
+> current layout.
+
 Continues [`docs/sprint-reference-geometry-handover.md`](sprint-reference-geometry-handover.md).
 That document still owns the sprint's geometry contract; this one covers the
 release-gate work done on top of it and the state a successor inherits.

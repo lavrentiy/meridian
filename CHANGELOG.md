@@ -18,6 +18,18 @@ section only when cutting a release.
 
 ## [Unreleased]
 
+### Changed
+
+- Rewrote the documentation to describe Meridian as it is now built: a
+  build-free, multi-file app (`index.html`, classic scripts in `src/`, vendored
+  `lib/`) rather than a single HTML file (2026-12-05). Added
+  `docs/architecture.md` with the script load order, per-file responsibilities,
+  and data flow; the README now covers the demo study, oblique/CPR and
+  geometry-warning features, all four test suites, and a documentation index;
+  CONTRIBUTING lists every suite and the no-build/load-order rules; the page
+  description drops "single-entry"; and the dated handovers are marked as
+  historical snapshots.
+
 ### Added
 
 - Added a synthetic demo study (2026-08-23): both empty states offer **Load

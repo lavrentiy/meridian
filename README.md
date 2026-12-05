@@ -40,7 +40,7 @@ project first.
 
 | Local by design | Geometry you can inspect | Powerful, portable runtime |
 | --- | --- | --- |
-| Study files remain on-device and annotations stay browser-local. Meridian makes no network requests. | Views identify acquired, reformatted, and rendered data; pixel spacing and obliquity remain visible. | Plain HTML and classic JavaScript open from `file://`; 3D rendering runs through vendored WebGL2 dependencies. |
+| Study files remain on-device and annotations stay browser-local. Meridian makes no network requests. | Views identify acquired, reformatted, and rendered data; pixel spacing, obliquity, shear, and uneven slice gaps remain visible. | An HTML entry page plus classic scripts in `src/` and vendored libraries in `lib/` open straight from `file://`—no install or build. |
 
 ## Quick start
 
@@ -50,8 +50,10 @@ project first.
 3. From **Overview**, drop a DICOM study folder onto the window or choose
    **Open study**.
 
-That is the entire setup. Bring your own de-identified DICOM data—sample patient
-data is deliberately not included in this repository.
+That is the entire setup. No DICOM files at hand? Choose **Load demo study** to
+generate a small synthetic CT phantom in the browser and import it through the
+normal pipeline. It is labelled synthetic throughout and is not patient data.
+No real patient data is included in this repository.
 
 If browser folder access is restricted over `file://`, serve the same files
 locally:
@@ -95,6 +97,16 @@ Then open <http://127.0.0.1:8137/>.
 - Explicit WebGL2 fallback and context-loss recovery; 2D MPR remains available
   when 3D rendering is unavailable.
 
+### Reformats and geometry checks
+
+- Single-axis oblique MPR with a rotate handle; planes stay true in millimetre
+  space.
+- Semi-automatic spine centerline and straightened curved planar reformat with
+  linked sagittal, coronal, and axial tabs.
+- Tilted-gantry (sheared) stacks, non-uniform slice spacing, duplicate slice
+  positions, and multi-slab series are detected and badged rather than silently
+  resampled; interleaved multi-echo series are split into one series per echo.
+
 ## DICOM support
 
 | Area | Supported coverage |
@@ -130,20 +142,23 @@ The in-app **?** panel contains the complete mouse, touch, and keyboard referenc
 
 ## Architecture
 
-Meridian intentionally has no application server, runtime package installation,
-bundler, or build step.
+Meridian is a small multi-file web app with no application server, runtime
+package installation, bundler, or build step. The checkout *is* the deployable
+artifact.
 
 ```text
-index.html   Application entry point and workstation shell
-src/         Imaging, layout, tools, persistence, and rendering subsystems
-lib/         Vendored DICOM decoders and Three.js runtime
-tests/       Dependency-free headless-Chrome regressions
-docs/        Compatibility, renderer contract, and release checklist
+index.html   Entry page: markup, styles, shared state, and script load order
+src/         Ingestion, windowing, MPR, oblique and CPR reformats, study layout,
+             tools, annotations, demo study, and the WebGL2 raycaster
+lib/         Vendored dicomParser, Three.js, and JPEG / JPEG-LS / JPEG 2000 decoders
+tests/       Dependency-free headless-Chrome regressions through the real entry page
+docs/        Architecture, compatibility, renderer contract, reviews, and checklists
 ```
 
-Everything needed at runtime ships in the repository and stays beside the entry
-page. This keeps offline use inspectable and makes a downloaded checkout the
-deployable artifact.
+The files in `src/` are classic scripts sharing one global scope rather than ES
+modules, because browsers block modules over `file://`. Their load order in
+`index.html` is therefore significant. See [Architecture](docs/architecture.md)
+for the per-file responsibilities, load order, and data flow.
 
 ## Compatibility
 
@@ -163,9 +178,11 @@ a clean Chrome profile. It requires Node.js 22+, Python 3, and a
 
 | Command | What it proves |
 | --- | --- |
-| `npm run test:browser` | Generated de-identified CT import, cancellable decoding, viewer initialization, reference geometry, annotations, WebGL2 rendering, advanced controls, and context recovery |
+| `npm run test:browser` | Generated synthetic CT import, cancellable decoding, viewer initialization, reference geometry, windowing, annotations, WebGL2 rendering, advanced controls, and context recovery |
+| `npm run test:geometry` | Tilted-gantry shear detection, non-uniform and missing-slice spacing warnings, and multi-echo splitting, each paired with a control that must not trip |
 | `npm run test:modality` | Lossless decoder parity, RGB/YBR conversion, multiframe expansion, memory preflight, and invalid-input recovery using locally held real DICOM fixtures |
-| `npm test` | Runs both suites in sequence |
+| `npm run test:onboarding` | **Load demo study** from both empty states, the slicing gap-range row, and the per-cell shear badge |
+| `npm test` | Runs all four suites in sequence |
 
 The modality suite expects de-identification-reviewed objects under the
 Git-ignored `testdata/` directory and reports a skip when they are absent. A skip
@@ -173,6 +190,21 @@ is not a decoder-coverage pass.
 
 See the [Advanced volume renderer](docs/volume-renderer.md) for the rendering
 contract, fallbacks, and remaining validation work.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Repository layout, script load order, per-file responsibilities, and data flow |
+| [Browser and DICOM compatibility](docs/compatibility.md) | Supported browsers, import contract, and known limits |
+| [Advanced volume renderer](docs/volume-renderer.md) | Raycaster pipeline, capacity, lifecycle, and its regression |
+| [Math review, 2026-08-22](docs/math-review-2026-08-22.md) | Geometry, windowing, CPR, and raycaster review with ranked findings |
+| [Desktop golden-path checklist](docs/golden-path-checklist.md) | Release sign-off matrix and recorded runs |
+| [Roadmap](ROADMAP.md) | Release gates and the Android milestone |
+| [Changelog](CHANGELOG.md) | Every change, under **Unreleased** until a release is cut |
+
+The sprint and session handovers in `docs/` are dated snapshots. Some of their
+`index.html` function references predate the split into `src/`.
 
 ## Test data
 
